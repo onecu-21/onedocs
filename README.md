@@ -1,0 +1,106 @@
+# onedocs
+
+Windows용 문서 편집기이자 PDF 도구입니다. Rust와 [GPUI](https://github.com/zed-industries/zed)로 만들었습니다.
+
+A document editor and PDF tool for Windows, built with Rust and GPUI. The interface is in Korean.
+
+> ⚠️ **개발 초기 단계입니다.** 저장한 `.docx`를 Microsoft Word에서 여는 호환성은 아직 확인하지 못했습니다. 중요한 파일은 사본으로 사용하세요.
+
+## 기능
+
+### 문서 (docx)
+
+- 열기, 편집, 저장. 한글 입력(IME) 지원
+- 서식 리본: 글꼴, 크기, 굵게·기울임·밑줄·취소선·형광펜, 글자색, 정렬, 들여쓰기, 줄 간격
+- 표(칸 안 편집), 그림, 머리글·바닥글, 쪽 번호, 구역과 다단 표시
+- 수정하지 않은 문단은 원본 XML 그대로 저장해, 지원하지 않는 요소도 보존
+- 원본을 처음 덮어쓸 때 `.bak` 백업
+
+### PDF
+
+- 열람: 확대·축소, 폭 맞춤, 쪽 이동
+- 페이지 편집: 삭제, 회전, 순서 변경, 합치기, 추출
+- 주석: 형광펜, 메모, 글상자, 서명(그리기·그림)
+- 양식 채우기: 글자 칸, 체크박스, 라디오 단추, 선택 목록
+
+### 인쇄
+
+- 미리보기가 있는 Windows 인쇄 창
+- 명령줄에서 PDF로 저장
+
+## 아직 안 되는 것
+
+- 차트와 수식의 실제 모양, 각주·메모 내용, 변경 내용 추적 표시
+- 머리글·바닥글과 텍스트 상자 안의 편집, 표의 행·열 추가와 삭제
+- 문단 스타일 선택, 글머리 기호·번호 설정, 양쪽 맞춤
+- 암호가 걸린 PDF, PDF의 글자 선택·검색
+- 인증서 전자서명. PDF를 편집하면 기존 전자서명은 유효하지 않게 됩니다.
+
+자세한 내용과 앞으로의 계획은 [PLAN.md](PLAN.md)에 있습니다.
+
+## 빌드
+
+### 필요한 것
+
+- Windows 11 (개발과 시험에 사용한 환경)
+- [Rust](https://rustup.rs) — 버전은 `rust-toolchain.toml`이 지정합니다.
+- Visual Studio Build Tools의 **C++ 빌드 도구**와 Windows SDK
+- Git
+
+### 실행
+
+PowerShell에서 실행합니다.
+
+```powershell
+git clone https://github.com/onecu-21/onedocs
+cd onedocs
+cargo run --release                      # 빈 문서
+cargo run --release -- 파일.docx         # 문서 열기
+cargo run --release -- 파일.pdf          # PDF 열기
+cargo run --release -- --print-to-pdf 입력.docx 출력.pdf
+```
+
+첫 빌드는 GPUI(Zed 저장소)를 내려받으므로 시간이 걸립니다.
+
+> Git Bash에서 링크 오류가 나면 Git에 포함된 `link.exe`가 먼저 잡힌 것일 수 있습니다. PowerShell에서 빌드하세요.
+
+### 검사
+
+```powershell
+cargo test
+cargo clippy --all-targets -- -D warnings
+```
+
+`DOCX_Feature_Lab.docx`는 합성 데이터로 만든 시험 문서입니다.
+
+## 주요 단축키
+
+| 동작 | 단축키 |
+|---|---|
+| 열기, 저장, 다른 이름 저장, 인쇄 | `Ctrl+O`, `Ctrl+S`, `Ctrl+Shift+S`, `Ctrl+P` |
+| 실행 취소, 다시 실행 | `Ctrl+Z`, `Ctrl+Y` |
+| 굵게, 기울임, 밑줄 | `Ctrl+B`, `Ctrl+I`, `Ctrl+U` |
+| 왼쪽, 가운데, 오른쪽 정렬 | `Ctrl+L`, `Ctrl+E`, `Ctrl+R` |
+| PDF 페이지 편집, 주석 | `Ctrl+E`, `Ctrl+M` |
+
+## 코드 구조
+
+| 경로 | 내용 |
+|---|---|
+| `src/editor.rs` | 문서 편집 화면 |
+| `src/document*`, `src/model.rs` | 문서 모델, 편집, 서식 |
+| `src/docx/` | docx 읽기·쓰기 |
+| `src/layout/` | 문단, 표, 쪽 배치 |
+| `src/pdf/` | PDF 열람, 페이지 편집, 주석, 양식 |
+| `src/print/` | 인쇄와 미리보기 |
+| `src/ui.rs`, `src/input.rs`, `src/files.rs` | 공통 UI, 입력 칸, 안전한 저장 |
+
+## 사용한 라이브러리
+
+[GPUI](https://github.com/zed-industries/zed) (화면) · [hayro](https://github.com/LaurenzV/hayro) (PDF 그리기) · [lopdf](https://github.com/J-F-Liu/lopdf) (PDF 편집) · [roxmltree](https://github.com/RazrFalcon/roxmltree), [zip](https://github.com/zip-rs/zip2) (docx) · [windows-rs](https://github.com/microsoft/windows-rs) (인쇄)
+
+각 라이브러리는 해당 라이선스를 따릅니다.
+
+## 라이선스
+
+[Apache License 2.0](LICENSE)
