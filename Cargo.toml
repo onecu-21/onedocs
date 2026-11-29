@@ -1,0 +1,33 @@
+[package]
+name = "onedocs"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+futures = "0.3"
+# Zed main 브랜치의 GPUI. 두 크레이트의 rev는 항상 함께 올린다.
+gpui = { git = "https://github.com/zed-industries/zed", rev = "11e4141daab052916566e2f617f128b15b5b7d1c", default-features = false }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "11e4141daab052916566e2f617f128b15b5b7d1c", default-features = false }
+hayro = "0.9.0"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "tiff", "webp"] }
+lopdf = { version = "0.47.0", default-features = false }
+raw-window-handle = "0.6"
+roxmltree = "0.21.2"
+skrifa = "0.44"
+unicode-segmentation = "1"
+windows = { version = "0.62", features = ["Foundation", "Foundation_Collections", "Graphics_Printing", "Win32_Foundation", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Imaging", "Win32_Graphics_Printing", "Win32_Storage_Xps_Printing", "Win32_System_Com", "Win32_System_WinRT", "Win32_System_WinRT_Printing", "Win32_UI_Shell"] }
+windows-core = "0.62"
+windows-future = "0.3"
+windows-numerics = "0.3"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+
+# [patch]는 의존성에서 상속되지 않으므로 Zed 루트 Cargo.toml의 것을 옮겨 둔다.
+[patch.crates-io]
+async-task = { git = "https://github.com/smol-rs/async-task", rev = "41fd3359c75e221bd8b187a8ee361aa309c1714c" }
+
+[profile.dev]
+debug = "limited"
+
+[profile.dev.package]
+gpui = { opt-level = 3 }
