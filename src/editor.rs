@@ -14,7 +14,7 @@ use gpui::{
     ElementInputHandler, EntityInputHandler, FocusHandle, Focusable, FontWeight, KeyBinding,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point,
     PromptLevel, ScrollHandle, ShapedLine, SharedString, TextAlign, UTF16Selection, Window,
-    actions, canvas, div, fill, point, prelude::*, px, quad, rgb, rgba, size,
+    actions, anchored, canvas, deferred, div, fill, point, prelude::*, px, quad, rgb, rgba, size,
 };
 
 use crate::{
@@ -160,6 +160,8 @@ enum Style {
     Smaller,
     Color(u32),
     Align(Align),
+    LineSpacing(f32),
+    Indent(bool),
 }
 
 #[derive(Clone, Copy)]
@@ -199,6 +201,8 @@ pub struct Editor {
     at_row_end: bool,
     selecting: bool,
     reveal_cursor: bool,
+    /// 글꼴 목록을 펼쳤는지.
+    font_menu: bool,
 }
 
 impl Editor {
@@ -219,6 +223,7 @@ impl Editor {
             at_row_end: false,
             selecting: false,
             reveal_cursor: false,
+            font_menu: false,
         }
     }
 
@@ -587,6 +592,14 @@ impl Editor {
                     .unwrap_or(points),
             ),
             Style::Color(color) => CharFormat::Color(color),
+            Style::LineSpacing(factor) => {
+                let done = self.file.document.apply_line_spacing(factor);
+                return self.changed(done, window, cx);
+            }
+            Style::Indent(deeper) => {
+                let done = self.file.document.apply_indent(deeper);
+                return self.changed(done, window, cx);
+            }
             Style::Align(align) => {
                 let done = self.file.document.apply_alignment(align);
                 return self.changed(done, window, cx);
@@ -596,19 +609,119 @@ impl Editor {
         self.changed(done, window, cx);
     }
 
-    /// 파일 동작과 현재 서식을 보여 주는 한 줄 도구 모음.
-    fn toolbar(&self, pages: usize, cx: &mut Context<Self>) -> gpui::Div {
-        let state = self.document().char_state();
-        let align = self.document().alignment();
+    /// 상단 바의 파일 동작.
+    fn file_actions(&self, cx: &mut Context<Self>) -> Vec<gpui::Stateful<gpui::Div>> {
         macro_rules! file {
             ($id:literal, $label:literal, $method:ident, $action:ident) => {
                 ui::button($id, $label)
                     .on_click(cx.listener(|this, _, window, cx| this.$method(&$action, window, cx)))
             };
         }
-        let open = file!("open", "열기", open, Open);
-        let save = file!("save", "저장", save, Save);
-        let print = file!("print", "인쇄", print, Print);
+        vec![
+            file!("open", "열기", open, Open),
+            file!("save", "저장", save, Save),
+            file!("print", "인쇄", print, Print),
+        ]
+    }
+
+    /// 고른 글꼴을 적용한다.
+    fn set_font(&mut self, name: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.font_menu = false;
+        let done = self
+            .file
+            .document
+            .apply_char(CharFormat::Font(name.as_ref().into()));
+        self.changed(done, window, cx);
+    }
+
+    /// 설치된 글꼴을 고르는 단추와 목록.
+    fn font_picker(&self, current: SharedString, cx: &mut Context<Self>) -> gpui::Div {
+        let trigger = ui::button(
+            "font",
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .w_full()
+                .child(div().min_w_0().truncate().child(current))
+                .child(div().text_color(rgb(ui::MUTED)).child("▾")),
+        )
+        .w(px(168.))
+        .border_1()
+        .border_color(rgb(ui::LINE))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.font_menu = !this.font_menu;
+            cx.notify();
+        }));
+        let menu = self.font_menu.then(|| {
+            // 이름이 @로 시작하는 것은 세로쓰기용 글꼴이다.
+            let mut names: Vec<&String> = self
+                .fonts
+                .iter()
+                .filter(|name| !name.starts_with(['@', '.']))
+                .collect();
+            names.sort_by_key(|name| name.to_lowercase());
+            let items = names.into_iter().enumerate().map(|(index, name)| {
+                let name = SharedString::from(name.clone());
+                div()
+                    .id(("font", index))
+                    .flex_none()
+                    .px_3()
+                    .py_1()
+                    .truncate()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(ui::CANVAS)))
+                    .child(name.clone())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.set_font(name.clone(), window, cx)
+                    }))
+            });
+            deferred(
+                anchored().snap_to_window().child(
+                    div()
+                        .id("font-menu")
+                        .occlude()
+                        .flex()
+                        .flex_col()
+                        .w(px(240.))
+                        .max_h(px(360.))
+                        .overflow_y_scroll()
+                        .py_1()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(rgb(ui::LINE))
+                        .bg(rgb(ui::SURFACE))
+                        .shadow_lg()
+                        .text_sm()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.font_menu = false;
+                            cx.notify();
+                        }))
+                        .children(items),
+                ),
+            )
+        });
+        div().flex().flex_col().child(trigger).children(menu)
+    }
+
+    /// 묶음으로 나눈 서식 도구 모음.
+    fn ribbon(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let state = self.document().char_state();
+        let align = self.document().alignment();
+        let spacing = self.document().line_spacing();
+        let font = SharedString::from(state.font.as_deref().unwrap_or("Malgun Gothic").to_string());
+        let font_picker = self.font_picker(font, cx);
+        macro_rules! command {
+            ($id:literal, $label:literal, $method:ident, $action:ident) => {
+                ui::button($id, $label)
+                    .on_click(cx.listener(|this, _, window, cx| this.$method(&$action, window, cx)))
+            };
+        }
+        let undo = command!("undo", "↶ 실행 취소", undo, Undo);
+        let redo = command!("redo", "↷ 다시 실행", redo, Redo);
+        let paste = command!("paste", "붙여넣기", paste_clipboard, Paste);
+        let cut = command!("cut", "잘라내기", cut, Cut);
+        let copy = command!("copy", "복사", copy, Copy);
         let tool = |button: gpui::Stateful<gpui::Div>, style: Style| {
             button.on_click(cx.listener(move |this, _, window, cx| this.style(style, window, cx)))
         };
@@ -616,88 +729,123 @@ impl Editor {
         let points = (state.size * 72. / 96. * 2.).round() / 2.;
         let letter = |text: &'static str| div().child(text);
 
-        ui::toolbar()
-            .child(open)
-            .child(save)
-            .child(print)
-            .child(ui::separator())
-            .child(tool(ui::button("smaller", "−"), Style::Smaller))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(32.))
-                    .flex()
-                    .justify_center()
-                    .child(format!("{points}")),
-            )
-            .child(tool(ui::button("larger", "+"), Style::Larger))
-            .child(ui::separator())
-            .child(tool(
+        let size = [
+            tool(ui::button("smaller", "−"), Style::Smaller).into_any_element(),
+            div()
+                .flex_none()
+                .w(px(32.))
+                .flex()
+                .justify_center()
+                .child(format!("{points}"))
+                .into_any_element(),
+            tool(ui::button("larger", "+"), Style::Larger).into_any_element(),
+        ];
+        let letters = [
+            tool(
                 ui::toggle(
                     "bold",
                     letter("B").font_weight(FontWeight::BOLD),
                     state.bold,
                 ),
                 Style::Bold,
-            ))
-            .child(tool(
+            ),
+            tool(
                 ui::toggle("italic", letter("I").italic(), state.italic),
                 Style::Italic,
-            ))
-            .child(tool(
+            ),
+            tool(
                 ui::toggle("underline", letter("U").underline(), state.underline),
                 Style::Underline,
-            ))
-            .child(tool(
+            ),
+            tool(
                 ui::toggle("strike", letter("S").line_through(), state.strike),
                 Style::Strike,
-            ))
-            .child(tool(
+            ),
+            tool(
                 ui::toggle(
                     "highlight",
                     letter("가").px_0p5().bg(rgb(0xfef08a)),
                     state.background.is_some(),
                 ),
                 Style::Highlight,
-            ))
-            .child(ui::separator())
-            .children(COLORS.into_iter().enumerate().map(|(index, color)| {
-                // 고른 색은 둘레의 고리로 표시한다.
-                div()
-                    .id(("color", index))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(22.))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(rgb(if state.color == color {
-                        ui::ACCENT
-                    } else {
-                        ui::SURFACE
-                    }))
-                    .cursor_pointer()
-                    .child(div().size(px(12.)).rounded_full().bg(rgb(color)))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.style(Style::Color(color), window, cx)
-                    }))
-            }))
-            .child(ui::separator())
-            .children(
-                [
-                    ("align-left", Align::Left),
-                    ("align-center", Align::Center),
-                    ("align-right", Align::Right),
-                ]
-                .map(|(id, value)| {
-                    ui::toggle(id, align_icon(value), align == value).on_click(cx.listener(
-                        move |this, _, window, cx| this.style(Style::Align(value), window, cx),
-                    ))
-                }),
+            ),
+        ];
+        let colors = COLORS.into_iter().enumerate().map(|(index, color)| {
+            // 고른 색은 둘레의 고리로 표시한다.
+            let swatch = div()
+                .id(("color", index))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(22.))
+                .rounded_full()
+                .border_1()
+                .border_color(rgb(if state.color == color {
+                    ui::ACCENT
+                } else {
+                    ui::SURFACE
+                }))
+                .cursor_pointer()
+                .child(div().size(px(12.)).rounded_full().bg(rgb(color)));
+            tool(swatch, Style::Color(color))
+        });
+        let alignments = [
+            ("align-left", Align::Left),
+            ("align-center", Align::Center),
+            ("align-right", Align::Right),
+        ]
+        .map(|(id, value)| {
+            tool(
+                ui::toggle(id, align_icon(value), align == value),
+                Style::Align(value),
             )
-            .child(ui::status(self.status.clone()))
-            .child(ui::caption(format!("{pages}쪽")))
+        });
+        let indents = [
+            tool(ui::button("outdent", "← 내어쓰기"), Style::Indent(false)),
+            tool(ui::button("indent", "들여쓰기 →"), Style::Indent(true)),
+        ];
+        let spacings = [
+            ("spacing-1", "1.0", 1.),
+            ("spacing-115", "1.15", 1.15),
+            ("spacing-15", "1.5", 1.5),
+            ("spacing-2", "2.0", 2.),
+        ]
+        .map(|(id, label, factor)| {
+            let active = spacing.is_some_and(|s| (s - factor).abs() < 0.01);
+            tool(ui::toggle(id, label, active), Style::LineSpacing(factor))
+        });
+
+        ui::ribbon()
+            .child(ui::group(
+                "기록",
+                ui::row().child(undo),
+                ui::row().child(redo),
+            ))
+            .child(ui::group(
+                "클립보드",
+                ui::row().child(paste),
+                ui::row().child(cut).child(copy),
+            ))
+            .child(ui::group(
+                "글꼴",
+                ui::row()
+                    .child(font_picker)
+                    .child(ui::separator())
+                    .children(size),
+                ui::row()
+                    .children(letters)
+                    .child(ui::separator())
+                    .children(colors),
+            ))
+            .child(ui::group(
+                "단락",
+                ui::row()
+                    .children(alignments)
+                    .child(ui::separator())
+                    .children(indents),
+                ui::row().child(ui::caption("줄 간격")).children(spacings),
+            ))
     }
 
     /// 창 좌표에 해당하는 문서 위치와, 그 위치가 줄 끝인지 여부.
@@ -1157,7 +1305,8 @@ impl Render for Editor {
             DeleteWordRight => next_word;
         );
 
-        root.child(self.toolbar(layout.pages.len(), cx))
+        root.child(ui::title_bar(window, name, self.file_actions(cx)))
+            .child(self.ribbon(cx))
             .child(
                 div()
                     .id("document-scroll")
@@ -1192,6 +1341,11 @@ impl Render for Editor {
                                     ),
                             ),
                     ),
+            )
+            .child(
+                ui::status_bar()
+                    .child(ui::caption(format!("{}쪽", layout.pages.len())))
+                    .child(ui::status(self.status.clone())),
             )
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))

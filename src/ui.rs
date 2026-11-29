@@ -1,6 +1,6 @@
 //! 여러 화면에서 쓰는 색과 UI 부품. 테두리와 장식을 줄인 단색 디자인.
 
-use gpui::{Div, SharedString, Stateful, div, prelude::*, px, rgb};
+use gpui::{Div, SharedString, Stateful, Window, WindowControlArea, div, prelude::*, px, rgb};
 
 /// 문서 뒤의 바탕.
 pub const CANVAS: u32 = 0xf4f4f5;
@@ -13,6 +13,163 @@ pub const MUTED: u32 = 0x8e8e96;
 pub const ACCENT: u32 = 0x18181b;
 const HOVER: u32 = 0xf4f4f5;
 const ACTIVE: u32 = 0xe9e9ec;
+
+/// 로고의 파란색.
+const BRAND: u32 = 0x2563eb;
+/// 창을 닫는 단추에 마우스를 올렸을 때의 색.
+const CLOSE_HOVER: u32 = 0xe81123;
+const TITLE_HEIGHT: f32 = 40.;
+
+/// 로고: 모서리가 둥근 파란 네모에 흰 가로줄 셋. 앱 아이콘(`assets/onedocs.ico`)과 같다.
+pub fn logo() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap(px(2.5))
+        .size(px(22.))
+        .rounded(px(5.))
+        .bg(rgb(BRAND))
+        .children((0..3).map(|_| div().w(px(12.)).h(px(2.)).rounded_full().bg(rgb(SURFACE))))
+}
+
+/// 최소화, 최대화, 닫기 단추. 누르면 Windows가 처리한다.
+fn window_control(id: &'static str, glyph: &'static str, area: WindowControlArea) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(46.))
+        .h_full()
+        .occlude()
+        .window_control_area(area)
+        .font_family("Segoe Fluent Icons")
+        .text_size(px(10.))
+        .hover(move |s| {
+            if area == WindowControlArea::Close {
+                s.bg(rgb(CLOSE_HOVER)).text_color(rgb(SURFACE))
+            } else {
+                s.bg(rgb(ACTIVE))
+            }
+        })
+        .child(glyph)
+}
+
+/// Windows 제목 표시줄을 대신하는 상단 바: 로고, 파일 동작, 문서 이름, 창 단추.
+/// 빈 곳을 끌면 창이 움직인다.
+pub fn title_bar(window: &Window, name: String, actions: Vec<Stateful<Div>>) -> Div {
+    let maximize = if window.is_maximized() {
+        "\u{e923}"
+    } else {
+        "\u{e922}"
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(px(TITLE_HEIGHT))
+        .bg(rgb(SURFACE))
+        .border_b_1()
+        .border_color(rgb(LINE))
+        .text_sm()
+        .window_control_area(WindowControlArea::Drag)
+        .child(div().flex().flex_none().pl_3().pr_2().child(logo()))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .gap_0p5()
+                // 끌기 영역보다 위에 있어야 클릭을 받는다.
+                .occlude()
+                .children(actions),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .px_3()
+                .truncate()
+                .text_center()
+                .text_color(rgb(MUTED))
+                .child(name),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .h_full()
+                .child(window_control(
+                    "minimize",
+                    "\u{e921}",
+                    WindowControlArea::Min,
+                ))
+                .child(window_control("maximize", maximize, WindowControlArea::Max))
+                .child(window_control(
+                    "close",
+                    "\u{e8bb}",
+                    WindowControlArea::Close,
+                )),
+        )
+}
+
+/// 문서 편집기의 서식 도구 모음. 창이 좁으면 가로로 스크롤한다.
+pub fn ribbon() -> Stateful<Div> {
+    div()
+        .id("ribbon")
+        .flex()
+        .flex_none()
+        .overflow_x_scroll()
+        .h(px(88.))
+        .px_1()
+        .bg(rgb(SURFACE))
+        .border_b_1()
+        .border_color(rgb(LINE))
+        .text_sm()
+}
+
+/// 도구 모음의 한 줄.
+pub fn row() -> Div {
+    div().flex().items_center().gap_0p5().h(px(30.))
+}
+
+/// 두 줄의 도구와 아래의 이름으로 이루어진 묶음.
+pub fn group(name: &'static str, first: Div, second: Div) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .justify_center()
+        .px_2()
+        .border_r_1()
+        .border_color(rgb(LINE))
+        .child(first)
+        .child(second)
+        .child(
+            div()
+                .flex()
+                .justify_center()
+                .text_size(px(10.))
+                .text_color(rgb(MUTED))
+                .child(name),
+        )
+}
+
+/// 화면 아래의 상태 표시줄.
+pub fn status_bar() -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(px(26.))
+        .px_2()
+        .bg(rgb(SURFACE))
+        .border_t_1()
+        .border_color(rgb(LINE))
+        .text_xs()
+}
 
 /// 화면 위쪽의 한 줄 도구 모음.
 pub fn toolbar() -> Div {

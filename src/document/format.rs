@@ -6,10 +6,12 @@ use super::{
     Document, Edit, coalesce,
     xml::{PARAGRAPH_ORDER, RUN_ORDER, set_child},
 };
-use crate::model::{Align, CharStyle, Para, ParaProps, RunProps, Span, SpanKind};
+use crate::model::{Align, CharStyle, Para, ParaProps, ParaStyle, RunProps, Span, SpanKind};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum CharFormat {
+    /// 글꼴 이름.
+    Font(Rc<str>),
     Bold(bool),
     Italic(bool),
     Underline(bool),
@@ -22,9 +24,16 @@ pub enum CharFormat {
 }
 
 const HIGHLIGHT: u32 = 0xffff00;
+/// 들여쓰기 한 단계 (픽셀). 0.5인치.
+const INDENT: f32 = 48.;
+
+/// 96 DPI 픽셀을 twip으로.
+fn twips(pixels: f32) -> i32 {
+    (pixels * 15.).round() as i32
+}
 
 impl CharFormat {
-    fn apply(self, props: &RunProps) -> Rc<RunProps> {
+    fn apply(&self, props: &RunProps) -> Rc<RunProps> {
         let mut xml = props.xml.clone();
         let mut style = props.style.clone();
         let mut set = |name: &str, element: Option<String>| {
@@ -38,7 +47,20 @@ impl CharFormat {
                 format!(r#"<w:{name} w:val="0"/>"#)
             })
         };
-        match self {
+        match self.clone() {
+            Self::Font(name) => {
+                let escaped = name
+                    .replace('&', "&amp;")
+                    .replace('<', "&lt;")
+                    .replace('"', "&quot;");
+                set(
+                    "rFonts",
+                    Some(format!(
+                        r#"<w:rFonts w:ascii="{escaped}" w:hAnsi="{escaped}" w:eastAsia="{escaped}" w:cs="{escaped}"/>"#
+                    )),
+                );
+                style.font = Some(name);
+            }
             Self::Bold(on) => {
                 style.bold = on;
                 set("b", toggle("b", on));
@@ -90,7 +112,7 @@ impl CharFormat {
 struct Converted(Vec<(Rc<RunProps>, Rc<RunProps>)>);
 
 impl Converted {
-    fn get(&mut self, props: &Rc<RunProps>, format: CharFormat) -> Rc<RunProps> {
+    fn get(&mut self, props: &Rc<RunProps>, format: &CharFormat) -> Rc<RunProps> {
         if let Some((_, to)) = self.0.iter().find(|(from, _)| Rc::ptr_eq(from, props)) {
             return to.clone();
         }
@@ -101,7 +123,13 @@ impl Converted {
 }
 
 /// 문단의 `from..to` 글자에 서식을 입힌다.
-fn format_spans(para: &mut Para, from: usize, to: usize, format: CharFormat, done: &mut Converted) {
+fn format_spans(
+    para: &mut Para,
+    from: usize,
+    to: usize,
+    format: &CharFormat,
+    done: &mut Converted,
+) {
     let mut spans = Vec::with_capacity(para.spans.len() + 2);
     let mut position = 0;
     for span in para.spans.drain(..) {
@@ -133,7 +161,7 @@ fn format_spans(para: &mut Para, from: usize, to: usize, format: CharFormat, don
 }
 
 /// 문단 끝 기호의 서식. 빈 줄의 높이와 새로 입력할 글자에 쓰인다.
-fn format_mark(para: &mut Para, format: CharFormat) {
+fn format_mark(para: &mut Para, format: &CharFormat) {
     let mark = format.apply(&para.props.mark);
     para.props = Rc::new(ParaProps {
         xml: set_child(
@@ -237,7 +265,7 @@ impl Document {
             let pending = format.apply(&base);
             if self.paragraph_at(range.start).is_empty() {
                 let mut para = self.paragraphs[first].clone();
-                format_mark(&mut para, format);
+                format_mark(&mut para, &format);
                 self.replace_paragraphs(first, vec![para]);
             }
             self.pending = Some(pending);
@@ -260,10 +288,10 @@ impl Document {
                 let to = range.end.saturating_sub(start).min(line.len());
                 let mark = range.end > end;
                 if from < to || mark || before == 0 {
-                    format_spans(para, from, to, format, &mut converted);
+                    format_spans(para, from, to, &format, &mut converted);
                     // 문단 끝까지 고른 경우에는 끝 기호의 서식도 바꾼다.
                     if mark || line.is_empty() {
-                        format_mark(para, format);
+                        format_mark(para, &format);
                     }
                     para.source = None;
                 }
@@ -276,8 +304,11 @@ impl Document {
         editable
     }
 
-    /// 선택에 걸친 문단들의 정렬을 바꾼다.
-    pub fn apply_alignment(&mut self, align: Align) -> bool {
+    /// 선택에 걸친 문단들의 속성 요소 하나를 바꾼다. 바꿀 문단이 없으면 거짓.
+    fn change_properties(
+        &mut self,
+        change: impl Fn(&mut ParaStyle) -> Option<(&'static str, String)>,
+    ) -> bool {
         self.unmark();
         let range = self.selection.range();
         let first = self.paragraph_index(range.start);
@@ -286,23 +317,21 @@ impl Document {
         if last > first && self.paragraph_at(range.end).start == range.end {
             last -= 1;
         }
-        let value = match align {
-            Align::Left => "left",
-            Align::Center => "center",
-            Align::Right => "right",
-        };
-        let element = format!(r#"<w:jc w:val="{value}"/>"#);
         let mut paragraphs = self.paragraphs[first..=last].to_vec();
         let mut editable = false;
+        let mut changed = false;
         for para in paragraphs.iter_mut().filter(|p| !p.locked) {
             editable = true;
             let mut style = para.props.style.clone();
-            style.align = align;
+            let Some((name, element)) = change(&mut style) else {
+                continue;
+            };
+            changed = true;
             para.props = Rc::new(ParaProps {
                 xml: set_child(
                     &para.props.xml,
                     "pPr",
-                    "jc",
+                    name,
                     Some(&element),
                     PARAGRAPH_ORDER,
                 ),
@@ -311,10 +340,89 @@ impl Document {
             });
             para.source = None;
         }
-        if editable {
+        if changed {
             self.replace_paragraphs(first, paragraphs);
         }
         editable
+    }
+
+    /// 선택에 걸친 문단들의 정렬을 바꾼다.
+    pub fn apply_alignment(&mut self, align: Align) -> bool {
+        let value = match align {
+            Align::Left => "left",
+            Align::Center => "center",
+            Align::Right => "right",
+        };
+        self.change_properties(|style| {
+            style.align = align;
+            Some(("jc", format!(r#"<w:jc w:val="{value}"/>"#)))
+        })
+    }
+
+    /// 줄 간격을 한 줄의 배수로 정한다.
+    pub fn apply_line_spacing(&mut self, factor: f32) -> bool {
+        self.change_properties(|style| {
+            style.line_factor = factor;
+            style.line_exact = None;
+            Some((
+                "spacing",
+                format!(
+                    r#"<w:spacing w:before="{}" w:after="{}" w:line="{}" w:lineRule="auto"/>"#,
+                    twips(style.space_before),
+                    twips(style.space_after),
+                    (factor * 240.).round()
+                ),
+            ))
+        })
+    }
+
+    /// 한 단계 들여 쓰거나 내어 쓴다. 목록은 수준을 바꾼다.
+    pub fn apply_indent(&mut self, deeper: bool) -> bool {
+        self.change_properties(|style| {
+            if let Some((id, level)) = style.list {
+                let next = if deeper {
+                    (level + 1).min(8)
+                } else {
+                    level.saturating_sub(1)
+                };
+                if next == level {
+                    return None;
+                }
+                style.list = Some((id, next));
+                return Some((
+                    "numPr",
+                    format!(
+                        r#"<w:numPr><w:ilvl w:val="{next}"/><w:numId w:val="{id}"/></w:numPr>"#
+                    ),
+                ));
+            }
+            let step = if deeper { INDENT } else { -INDENT };
+            let left = (style.indent_left + step).max(0.);
+            if left == style.indent_left {
+                return None;
+            }
+            style.indent_left = left;
+            let first = if style.first_line < 0. {
+                format!(r#"w:hanging="{}""#, twips(-style.first_line))
+            } else {
+                format!(r#"w:firstLine="{}""#, twips(style.first_line))
+            };
+            Some((
+                "ind",
+                format!(
+                    r#"<w:ind w:left="{}" w:right="{}" {first}/>"#,
+                    twips(left),
+                    twips(style.indent_right)
+                ),
+            ))
+        })
+    }
+
+    /// 선택이 시작하는 문단의 줄 간격 배수. 고정 높이라면 `None`.
+    pub fn line_spacing(&self) -> Option<f32> {
+        let index = self.paragraph_index(self.selection.range().start);
+        let style = &self.paragraphs[index].props.style;
+        style.line_exact.is_none().then_some(style.line_factor)
     }
 
     /// 글자는 그대로 두고 문단들을 바꾸는, 실행 취소할 수 있는 편집.
@@ -418,5 +526,29 @@ mod tests {
             .map(|p| p.props.style.align)
             .collect();
         assert_eq!(aligned, [Align::Center, Align::Center, Align::Left]);
+    }
+
+    #[test]
+    fn font_spacing_and_indent_are_written() {
+        let mut doc = Document::default();
+        doc.replace(0..0, "글");
+        doc.select(0, 3);
+        doc.apply_char(CharFormat::Font("A&\"B".into()));
+        doc.apply_line_spacing(1.5);
+        doc.apply_indent(true);
+        doc.apply_indent(true);
+        doc.apply_indent(false);
+        let para = &doc.paragraphs()[0];
+        assert!(para.props.xml.contains(r#"w:line="360""#));
+        assert!(para.props.xml.contains(r#"<w:ind w:left="720""#));
+        assert!(matches!(&para.spans[0].kind, SpanKind::Text(p)
+            if p.xml.contains(r#"w:eastAsia="A&amp;&quot;B""#)));
+        assert_eq!(doc.char_state().font.as_deref(), Some("A&\"B"));
+        assert_eq!(doc.line_spacing(), Some(1.5));
+        // 왼쪽 끝에서 더 내어 쓰면 아무것도 바뀌지 않는다.
+        doc.apply_indent(false);
+        let before = doc.revision();
+        assert!(doc.apply_indent(false));
+        assert_eq!(doc.revision(), before);
     }
 }

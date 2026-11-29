@@ -1294,32 +1294,33 @@ impl Render for PdfView {
             };
         }
 
-        let toolbar = ui::toolbar()
-            .child(tool!(
+        let file_actions = vec![
+            tool!(
                 "open",
                 "열기",
                 this,
                 window,
                 cx,
                 this.open(&Open, window, cx)
-            ))
-            .child(tool!(
+            ),
+            tool!(
                 "save",
                 "저장",
                 this,
                 window,
                 cx,
                 this.save(&Save, window, cx)
-            ))
-            .child(tool!(
+            ),
+            tool!(
                 "print",
                 "인쇄",
                 this,
                 window,
                 cx,
                 this.print(&Print, window, cx)
-            ))
-            .child(ui::separator())
+            ),
+        ];
+        let toolbar = ui::toolbar()
             .child(
                 ui::toggle("organize", "페이지 편집", self.organizing)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_organize(cx))),
@@ -1601,7 +1602,9 @@ impl Render for PdfView {
             )
         });
 
-        root.child(toolbar)
+        let name = format!("{}{modified}", crate::file_name(&self.path));
+        root.child(ui::title_bar(window, name, file_actions))
+            .child(toolbar)
             .children(editing)
             .children(picking)
             .child(

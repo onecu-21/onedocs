@@ -88,6 +88,8 @@ fn window_options(cx: &mut App) -> WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
             title: Some("OneDocs".into()),
+            // 제목 표시줄은 직접 그린다.
+            appears_transparent: true,
             ..Default::default()
         }),
         ..Default::default()
