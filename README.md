@@ -42,7 +42,15 @@ A document editor and PDF tool for Windows, built with Rust and GPUI. The interf
 
 ## 내려받기
 
-[Nightly 빌드](https://github.com/onecu-21/onedocs/releases/tag/nightly)에서 `onedocs-nightly-windows-x64.zip`을 받아 압축을 풀고 `onedocs.exe`를 실행합니다. 매일 밤 최신 코드로 만드는 개발 중 버전이며, 코드 서명이 없어 SmartScreen 경고가 나올 수 있습니다.
+[Nightly 빌드](https://github.com/onecu-21/onedocs/releases/tag/nightly)에서 받습니다. 매일 밤 최신 코드로 만드는 개발 중 버전입니다.
+
+| 파일 | 용도 |
+|---|---|
+| `onedocs-nightly-windows-x64.msi` | 설치. 현재 사용자에게만 설치하며 관리자 권한이 필요 없습니다. 시작 메뉴·바탕화면 바로가기를 만들고 `.docx`, `.pdf`의 "연결 프로그램"에 추가합니다(기본 앱은 바꾸지 않습니다). |
+| `onedocs-nightly-windows-x64.exe` | 설치 없이 바로 실행 |
+| `onedocs-nightly-windows-x64.zip` | 실행 파일과 라이선스 묶음 |
+
+코드 서명이 없어 SmartScreen 경고가 나올 수 있고, 스마트 앱 컨트롤이 켜진 PC에서는 차단될 수 있습니다. 외부 라이브러리의 라이선스는 `THIRD-PARTY-LICENSES.txt`에 있습니다.
 
 ## 빌드
 

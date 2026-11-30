@@ -65,26 +65,50 @@ jobs:
       - name: 묶기
         if: steps.check.outputs.changed == 'true'
         run: |
-          New-Item -ItemType Directory -Force dist/onedocs | Out-Null
+          New-Item -ItemType Directory -Force dist/onedocs, out | Out-Null
           Copy-Item target/release/onedocs.exe, LICENSE, README.md dist/onedocs
           ./scripts/third-party-licenses.ps1 -Out dist/onedocs/THIRD-PARTY-LICENSES.txt
-          Compress-Archive -Path dist/onedocs -DestinationPath dist/onedocs-nightly-windows-x64.zip
-          $hash = (Get-FileHash dist/onedocs-nightly-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
-          "$hash  onedocs-nightly-windows-x64.zip" | Set-Content dist/onedocs-nightly-windows-x64.zip.sha256
+          Compress-Archive -Path dist/onedocs -DestinationPath out/onedocs-nightly-windows-x64.zip
+          Copy-Item dist/onedocs/onedocs.exe out/onedocs-nightly-windows-x64.exe
+          Copy-Item dist/onedocs/THIRD-PARTY-LICENSES.txt out/
+
+      - name: 설치 파일 만들기
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          dotnet tool install --tool-path wix-tool wix --version 5.0.2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # MSI는 버전의 앞 세 자리를 비교하므로 셋째 자리에 날짜(2026-01-01부터의 일수)를 쓴다.
+          $days = [int]([DateTime]::UtcNow.Date - [DateTime]'2026-01-01').TotalDays
+          $base = (Select-String -Path Cargo.toml -Pattern '^version = "(\d+\.\d+)\.\d+"').Matches[0].Groups[1].Value
+          ./scripts/build-msi.ps1 -Stage dist/onedocs -Version "$base.$days" -Out out/onedocs-nightly-windows-x64.msi -Wix ./wix-tool/wix.exe
+
+      - name: 설치와 제거 시험
+        if: steps.check.outputs.changed == 'true'
+        run: ./scripts/test-msi.ps1 -Msi out/onedocs-nightly-windows-x64.msi
 
       - name: 배포
         if: steps.check.outputs.changed == 'true'
         run: |
+          Get-ChildItem out -File |
+            ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } |
+            Set-Content SHA256SUMS.txt
+          Move-Item SHA256SUMS.txt out/
           $date = [DateTime]::UtcNow.AddHours(9).ToString('yyyy-MM-dd')
           $short = $env:GITHUB_SHA.Substring(0, 7)
           @"
-          최신 ``master``($short)를 자동으로 빌드한 개발 중 버전입니다. 안정성을 보장하지 않으니 중요한 파일은 사본으로 사용하세요.
+          최신 ``master``($short)를 자동으로 빌드한 개발 중 버전입니다. 안정성을 보장하지 않으니 중요한 파일은 사본으로 사용하세요. (Windows 11 x64)
 
-          1. ``onedocs-nightly-windows-x64.zip``을 내려받아 압축을 풉니다.
-          2. ``onedocs.exe``를 실행합니다. (Windows 11 x64)
+          | 파일 | 용도 |
+          |---|---|
+          | ``onedocs-nightly-windows-x64.msi`` | 설치 (현재 사용자, 관리자 권한 불필요) |
+          | ``onedocs-nightly-windows-x64.exe`` | 설치 없이 바로 실행 |
+          | ``onedocs-nightly-windows-x64.zip`` | 실행 파일과 라이선스 묶음 |
+          | ``THIRD-PARTY-LICENSES.txt`` | 포함된 외부 라이브러리의 라이선스 |
+          | ``SHA256SUMS.txt`` | 파일 확인용 해시 |
 
-          코드 서명이 없어 Windows SmartScreen 경고가 나올 수 있습니다.
+          코드 서명이 없어 Windows SmartScreen 경고가 나올 수 있습니다. **추가 정보 → 실행**을 누르면 됩니다. 스마트 앱 컨트롤이 켜진 PC에서는 차단될 수 있습니다.
           "@ | Set-Content notes.md -Encoding utf8
           gh release delete nightly --yes --cleanup-tag 2>$null
-          gh release create nightly --prerelease --target $env:GITHUB_SHA --title "Nightly $date ($short)" --notes-file notes.md dist/onedocs-nightly-windows-x64.zip dist/onedocs-nightly-windows-x64.zip.sha256
+          $files = Get-ChildItem out -File | ForEach-Object FullName
+          gh release create nightly --prerelease --target $env:GITHUB_SHA --title "Nightly $date ($short)" --notes-file notes.md $files
           exit $LASTEXITCODE

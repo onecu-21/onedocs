@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  onedocs 설치 파일. 현재 사용자에게만 설치하므로 관리자 권한이 필요 없다.
+  빌드: scripts/build-msi.ps1
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+      Name="onedocs"
+      Manufacturer="onedocs"
+      Version="$(Version)"
+      UpgradeCode="8F3B6C1E-52D4-4A77-9C0B-1D9E64A2F5B8"
+      Scope="perUser">
+    <!-- 같은 날 다시 만든 Nightly도 덮어 설치한다. -->
+    <MajorUpgrade
+        AllowSameVersionUpgrades="yes"
+        DowngradeErrorMessage="A newer version of onedocs is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="AppIcon.ico" SourceFile="$(Root)\assets\onedocs.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/onecu-21/onedocs" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="onedocs" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="DesktopFolder" />
+
+    <Feature Id="Main">
+      <ComponentGroupRef Id="Application" />
+      <ComponentRef Id="Shortcuts" />
+      <ComponentRef Id="OpenWith" />
+    </Feature>
+
+    <ComponentGroup Id="Application" Directory="INSTALLFOLDER">
+      <!-- 사용자 폴더에 설치하는 구성 요소는 레지스트리 값을 기준 키로 둔다. -->
+      <Component Id="Executable" Guid="B1D6B0A3-7C2E-4C55-8E9A-2F4A9D0C6E11">
+        <RegistryValue Root="HKCU" Key="Software\onedocs" Name="InstallFolder"
+                       Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+        <File Id="OnedocsExe" Source="$(Stage)\onedocs.exe" />
+        <File Source="$(Stage)\LICENSE" />
+        <File Source="$(Stage)\README.md" />
+        <File Source="$(Stage)\THIRD-PARTY-LICENSES.txt" />
+        <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+        <RemoveFolder Id="RemoveProgramsFolder" Directory="ProgramsFolder" On="uninstall" />
+      </Component>
+    </ComponentGroup>
+
+    <Component Id="Shortcuts" Directory="INSTALLFOLDER" Guid="3C9A5E27-1B84-4F0D-A6E3-58C2D7B9F402">
+      <RegistryValue Root="HKCU" Key="Software\onedocs" Name="Shortcuts"
+                     Type="integer" Value="1" KeyPath="yes" />
+      <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="onedocs"
+                Target="[INSTALLFOLDER]onedocs.exe" WorkingDirectory="INSTALLFOLDER" />
+      <Shortcut Id="DesktopShortcut" Directory="DesktopFolder" Name="onedocs"
+                Target="[INSTALLFOLDER]onedocs.exe" WorkingDirectory="INSTALLFOLDER" />
+    </Component>
+
+    <!-- "연결 프로그램" 목록에만 더한다. 기본 앱은 바꾸지 않는다. -->
+    <Component Id="OpenWith" Directory="INSTALLFOLDER" Guid="E7A2C49B-6D15-4B8C-91F7-0A3E5C8D24B6">
+      <RegistryValue Root="HKCU" Key="Software\onedocs" Name="OpenWith"
+                     Type="integer" Value="1" KeyPath="yes" />
+
+      <RegistryKey Root="HKCU" Key="Software\Classes\onedocs.docx" ForceDeleteOnUninstall="yes">
+        <RegistryValue Type="string" Value="onedocs document" />
+        <RegistryValue Key="DefaultIcon" Type="string" Value="[INSTALLFOLDER]onedocs.exe,0" />
+        <RegistryValue Key="shell\open\command" Type="string"
+                       Value="&quot;[INSTALLFOLDER]onedocs.exe&quot; &quot;%1&quot;" />
+      </RegistryKey>
+      <RegistryKey Root="HKCU" Key="Software\Classes\onedocs.pdf" ForceDeleteOnUninstall="yes">
+        <RegistryValue Type="string" Value="onedocs PDF" />
+        <RegistryValue Key="DefaultIcon" Type="string" Value="[INSTALLFOLDER]onedocs.exe,0" />
+        <RegistryValue Key="shell\open\command" Type="string"
+                       Value="&quot;[INSTALLFOLDER]onedocs.exe&quot; &quot;%1&quot;" />
+      </RegistryKey>
+      <RegistryValue Root="HKCU" Key="Software\Classes\.docx\OpenWithProgids"
+                     Name="onedocs.docx" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.pdf\OpenWithProgids"
+                     Name="onedocs.pdf" Type="string" Value="" />
+    </Component>
+  </Package>
+</Wix>
