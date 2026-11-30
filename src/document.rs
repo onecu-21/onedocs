@@ -3,11 +3,13 @@
 //! `text`의 줄 하나가 `paragraphs`의 문단 하나에 대응한다.
 
 mod format;
+mod links;
 mod xml;
 
 use std::{ops::Range, rc::Rc};
 
 pub use format::CharFormat;
+pub use links::Link;
 
 use unicode_segmentation::UnicodeSegmentation;
 

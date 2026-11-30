@@ -5,8 +5,11 @@ mod annotate;
 mod edit;
 mod forms;
 mod glyphs;
+mod links;
 mod organize;
+mod reading;
 pub mod render;
+mod text;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -29,6 +32,7 @@ use annotate::{Annotating, Tool};
 use edit::PageRef;
 use forms::{FieldKind, Values, Widget};
 use organize::Pages;
+use reading::Reading;
 use render::{Event, Input, Request};
 
 const GAP: f32 = 16.;
@@ -68,6 +72,7 @@ actions!(
         Extract,
         Annotate,
         Escape,
+        Copy,
         Undo,
         Redo,
     ]
@@ -99,6 +104,7 @@ pub fn bind_keys(cx: &mut App) {
         "ctrl-m" => Annotate,
         "escape" => Escape,
         "ctrl-a" => SelectAll,
+        "ctrl-c" => Copy,
         "delete" => Delete,
         "ctrl-r" => RotateRight,
         "ctrl-shift-r" => RotateLeft,
@@ -122,6 +128,9 @@ struct Source {
     _events: Task<()>,
     /// 양식의 입력 칸. 주석 모드에 들어갈 때 읽는다.
     widgets: Vec<Widget>,
+    /// 쪽마다의 글자와 링크. 연 뒤에 뒤에서 읽는다.
+    text: Vec<Vec<text::Glyph>>,
+    links: Vec<Vec<links::Link>>,
 }
 
 struct Rendered {
@@ -165,6 +174,7 @@ pub struct PdfView {
     /// 주석 모드인지.
     annotating: bool,
     annotation: Annotating,
+    reading: Reading,
     /// 주석을 넣어 그리는 중인 (원본, 쪽).
     composing: HashSet<(usize, usize)>,
     drag: Option<Drag>,
@@ -210,6 +220,8 @@ fn connect(
         wanted: Vec::new(),
         _events: task,
         widgets: Vec::new(),
+        text: Vec::new(),
+        links: Vec::new(),
     }
 }
 
@@ -251,6 +263,7 @@ impl PdfView {
             organizing: false,
             annotating: false,
             annotation: Annotating::default(),
+            reading: Reading::default(),
             composing: HashSet::new(),
             drag: None,
             status: None,
@@ -290,6 +303,7 @@ impl PdfView {
         self.organizing = false;
         self.annotating = false;
         self.annotation = Annotating::default();
+        self.reading = Reading::default();
         self.composing.clear();
         self.drag = None;
         self.status = Some("여는 중…".into());
@@ -305,6 +319,8 @@ impl PdfView {
                     return;
                 };
                 entry.sizes = sizes;
+                let bytes = entry.bytes.clone();
+                self.read_contents(source, bytes, cx);
                 // 합치려고 더한 파일의 쪽은 이미 목록에 있다.
                 if source == 0 {
                     self.pages = Pages::new(
@@ -332,6 +348,26 @@ impl PdfView {
             }
         }
         cx.notify();
+    }
+
+    /// 글자 선택과 링크에 필요한 내용을 뒤에서 읽는다.
+    fn read_contents(&mut self, source: usize, bytes: Arc<Vec<u8>>, cx: &mut Context<Self>) {
+        let generation = self.generation;
+        let task = cx.background_spawn(async move { (text::extract(&bytes), links::read(&bytes)) });
+        cx.spawn(async move |this, cx| {
+            let (text, links) = task.await;
+            this.update(cx, |this, cx| {
+                if this.generation == generation
+                    && let Some(entry) = this.sources.get_mut(source)
+                {
+                    entry.text = text;
+                    entry.links = links;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn overlay(&self, (source, page): (usize, usize)) -> Overlay {
@@ -678,6 +714,7 @@ impl PdfView {
                 self.toggle_organize(cx);
             }
             self.annotating = true;
+            self.reading = Reading::default();
             self.set_tool(Tool::Select, cx);
             self.load_widgets();
         }
@@ -739,6 +776,7 @@ impl PdfView {
         }
         let target = self.pages.selected.first().copied();
         self.organizing = !self.organizing;
+        self.reading = Reading::default();
         self.drag = None;
         self.status = None;
         self.scroll.set_offset(Point::default());
@@ -1032,7 +1070,7 @@ impl PdfView {
             return self.annotate_down(event, window, cx);
         }
         if !self.organizing {
-            return;
+            return self.reading_down(event, cx);
         }
         let Some(index) = self.page_at(event.position) else {
             self.pages.selected.clear();
@@ -1058,6 +1096,10 @@ impl PdfView {
     }
 
     fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.organizing && !self.annotating {
+            let pressed = event.pressed_button == Some(MouseButton::Left);
+            return self.reading_move(event.position, pressed, cx);
+        }
         if self.annotating {
             if event.pressed_button == Some(MouseButton::Left) {
                 self.annotate_move(event.position, cx);
@@ -1083,7 +1125,10 @@ impl PdfView {
         }
     }
 
-    fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn mouse_up(&mut self, _: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.organizing && !self.annotating {
+            return self.reading_up(window, cx);
+        }
         if self.annotating {
             return self.annotate_up(cx);
         }
@@ -1157,6 +1202,8 @@ impl PdfView {
             }
             if self.annotating {
                 self.paint_annotation(index, area, window);
+            } else if !self.organizing {
+                self.paint_selection(index, area, window);
             }
         }
 
@@ -1517,7 +1564,14 @@ impl Render for PdfView {
             FirstPage => |this, _w, cx| this.go_to(0, cx);
             LastPage => |this, _w, cx| this.go_to(usize::MAX, cx);
             Organize => |this, _w, cx| this.toggle_organize(cx);
-            SelectAll => |this, _w, cx| this.change(cx, Pages::select_all);
+            SelectAll => |this, _w, cx| if this.organizing {
+                this.change(cx, Pages::select_all)
+            } else if !this.annotating {
+                this.select_all_text(cx)
+            };
+            Copy => |this, _w, cx| if !this.organizing && !this.annotating {
+                this.copy_selection(cx)
+            };
             Delete => |this, _w, cx| if this.annotating {
                 this.delete_mark(cx)
             } else {
@@ -1623,6 +1677,12 @@ impl Render for PdfView {
                             .min_w(px(width))
                             .h(px(height))
                             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+                            .when_some(
+                                self.reading
+                                    .cursor
+                                    .filter(|_| !self.organizing && !self.annotating),
+                                |content, cursor| content.cursor(cursor),
+                            )
                             .child(
                                 canvas(
                                     |_, _, _| (),

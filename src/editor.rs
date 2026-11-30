@@ -18,7 +18,7 @@ use gpui::{
 };
 
 use crate::{
-    document::{CharFormat, Document},
+    document::{CharFormat, Document, Link},
     docx::{self, Loaded},
     files,
     layout::{Layout, Row},
@@ -203,6 +203,8 @@ pub struct Editor {
     reveal_cursor: bool,
     /// 글꼴 목록을 펼쳤는지.
     font_menu: bool,
+    /// 다음에 그릴 때 화면 위로 올릴 위치.
+    jump: Option<usize>,
 }
 
 impl Editor {
@@ -224,6 +226,7 @@ impl Editor {
             selecting: false,
             reveal_cursor: false,
             font_menu: false,
+            jump: None,
         }
     }
 
@@ -860,6 +863,13 @@ impl Editor {
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus_handle, cx);
         let (offset, at_row_end) = self.hit_test(event.position, window);
+        let link = self.link_under(event.position, offset, window);
+        // Word처럼 Ctrl+클릭으로 링크를 따라간다.
+        if event.modifiers.control
+            && let Some(link) = link
+        {
+            return self.follow(link, window, cx);
+        }
         let (anchor, head) = match event.click_count {
             1 if event.modifiers.shift => (self.document().selection().anchor, offset),
             1 => (offset, offset),
@@ -876,6 +886,7 @@ impl Editor {
         self.select(anchor, head, window, cx);
         self.goal_x = None;
         self.at_row_end = at_row_end;
+        self.status = link.map(|_| "Ctrl+클릭하면 링크로 이동합니다".into());
     }
 
     fn mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -892,6 +903,56 @@ impl Editor {
 
     fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
         self.selecting = false;
+    }
+
+    /// 마우스 바로 아래 글자의 링크. `caret`은 가장 가까운 글자 사이 위치다.
+    fn link_under(
+        &mut self,
+        position: Point<Pixels>,
+        caret: usize,
+        window: &Window,
+    ) -> Option<Link> {
+        let layout = self.layout(window);
+        let local = position - self.origin;
+        let row = &layout.rows[layout.row_for_point(local)];
+        // 글자의 오른쪽 절반을 누르면 가장 가까운 위치는 그 글자 뒤다.
+        let at = if row.x_for_offset(caret) > local.x && caret > row.range.start {
+            self.document().previous_grapheme(caret)
+        } else {
+            caret
+        };
+        let on_text = local.y >= row.origin.y
+            && local.y < row.origin.y + row.height
+            && local.x >= row.origin.x
+            && local.x <= row.x_for_offset(row.range.end);
+        on_text.then(|| self.document().link_at(at)).flatten()
+    }
+
+    fn follow(&mut self, link: Link, window: &mut Window, cx: &mut Context<Self>) {
+        let url = match link {
+            Link::Anchor(name) => match self.document().bookmark(&name) {
+                Some(target) => {
+                    self.select(target, target, window, cx);
+                    self.status = None;
+                    // 커서를 겨우 보이게 하는 대신, 대상을 화면 위에 놓는다.
+                    self.reveal_cursor = false;
+                    self.jump = Some(target);
+                    return;
+                }
+                None => {
+                    self.status = Some(format!("책갈피를 찾지 못했습니다: {name}").into());
+                    return cx.notify();
+                }
+            },
+            Link::Relation(id) => self.file.links.get(&id).cloned(),
+            Link::Url(url) => Some(url),
+        };
+        match url {
+            Some(url) if crate::is_web_link(&url) => cx.open_url(&url),
+            Some(url) => self.status = Some(format!("열지 않는 주소입니다: {url}").into()),
+            None => self.status = Some("링크 주소를 찾지 못했습니다".into()),
+        }
+        cx.notify();
     }
 
     /// 커서가 화면 밖이면 보이도록 스크롤한다.
@@ -1202,6 +1263,12 @@ impl Render for Editor {
         let layout = self.layout(window);
         if std::mem::take(&mut self.reveal_cursor) {
             self.scroll_to_cursor(&layout);
+        }
+        if let Some(target) = self.jump.take() {
+            let row = &layout.rows[layout.row_for_offset(target, false)];
+            let mut offset = self.scroll.offset();
+            offset.y = -row.origin.y;
+            self.scroll.set_offset(offset);
         }
         let entity = cx.entity();
         let name = format!(

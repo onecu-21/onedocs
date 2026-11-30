@@ -58,6 +58,8 @@ pub struct Loaded {
     pub package: Package,
     /// 문서 순서의 구역. 한 개 이상이다.
     pub sections: Vec<Section>,
+    /// 관계 ID → 바깥 링크 주소.
+    pub links: HashMap<String, String>,
     pub numbering: Numbering,
 }
 
@@ -79,6 +81,7 @@ impl Loaded {
                 .to_string(),
             },
             sections: vec![Section::default()],
+            links: HashMap::new(),
             numbering: Numbering::default(),
         }
     }
@@ -98,10 +101,12 @@ pub fn load(bytes: Vec<u8>) -> Result<Loaded, Error> {
     let images = read_images(&mut archive, DOCUMENT_PART)?;
     let body = read::body(&xml, &styles, &images)?;
     let sections = sections(&mut archive, body.sections, &styles)?;
+    let links = external_links(&mut archive)?;
     let text = body.text.join("\n");
     Ok(Loaded {
         document: Document::new(text, body.paragraphs),
         sections,
+        links,
         numbering,
         package: Package {
             prefix: body.prefix,
@@ -133,6 +138,29 @@ fn relationships<R: Read + Seek>(
                 n.attribute("Id")?.to_string(),
                 n.attribute("Type")?.to_string(),
                 path,
+            ))
+        })
+        .collect())
+}
+
+/// 본문의 바깥 링크: 관계 ID → 주소.
+fn external_links<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+) -> Result<HashMap<String, String>, Error> {
+    let Some(xml) = read_part(archive, "word/_rels/document.xml.rels")? else {
+        return Ok(HashMap::new());
+    };
+    let document = roxmltree::Document::parse(&xml)?;
+    Ok(elements(document.root_element())
+        .filter(|n| n.attribute("TargetMode") == Some("External"))
+        .filter(|n| {
+            n.attribute("Type")
+                .is_some_and(|t| t.ends_with("/hyperlink"))
+        })
+        .filter_map(|n| {
+            Some((
+                n.attribute("Id")?.to_string(),
+                n.attribute("Target")?.to_string(),
             ))
         })
         .collect())

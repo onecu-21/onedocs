@@ -29,6 +29,14 @@ pub fn is_pdf(path: &Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
 }
 
+/// 문서의 링크에서 바로 열어도 되는 주소인지. 파일이나 프로그램을 여는 주소는 막는다.
+pub fn is_web_link(url: &str) -> bool {
+    let lower = url.trim_start().to_ascii_lowercase();
+    ["http://", "https://", "mailto:"]
+        .iter()
+        .any(|scheme| lower.starts_with(scheme))
+}
+
 pub fn file_name(path: &Path) -> String {
     path.file_name()
         .map_or_else(|| "문서".into(), |name| name.to_string_lossy().into_owned())

@@ -173,7 +173,7 @@ fn resize(mark: &Mark, factor: f32) -> Option<Kind> {
 
 impl PdfView {
     /// 화면의 쪽 `index`에서 마우스 위치의 보기 좌표. 쪽 밖은 가장자리로 당긴다.
-    fn view_point(&self, index: usize, position: Point<Pixels>) -> Option<(f32, f32)> {
+    pub(super) fn view_point(&self, index: usize, position: Point<Pixels>) -> Option<(f32, f32)> {
         let page = *self.pages.list.get(index)?;
         let place = *self.places().get(index)?;
         let local = position - self.content.origin - place.origin;
@@ -641,6 +641,27 @@ impl PdfView {
         self.status = Some("끌어서 옮기고 − + 로 크기를 바꿀 수 있습니다".into());
     }
 
+    /// 보기 좌표의 영역이 화면에서 놓이는 곳. `page`는 쪽의 화면 위치.
+    pub(super) fn screen_area(
+        &self,
+        index: usize,
+        page: Bounds<Pixels>,
+        [x, y, w, h]: Area,
+    ) -> Bounds<Pixels> {
+        let reference = self.pages.list[index];
+        let size_in_points = self.original_size(reference);
+        let on_screen = |p: (f32, f32)| {
+            let (u, v) = turn_point(p, size_in_points, reference.turn);
+            page.origin + point(page.size.width * u, page.size.height * v)
+        };
+        let a = on_screen((x, y));
+        let b = on_screen((x + w, y + h));
+        Bounds::new(
+            point(a.x.min(b.x), a.y.min(b.y)),
+            size((a.x - b.x).abs(), (a.y - b.y).abs()),
+        )
+    }
+
     /// 화면의 쪽 위에 선택 테두리와 그리는 중인 모양을 보여 준다.
     pub(super) fn paint_annotation(&self, index: usize, area: Bounds<Pixels>, window: &mut Window) {
         let page = self.pages.list[index];
@@ -649,14 +670,7 @@ impl PdfView {
             let (u, v) = turn_point(p, size_in_points, page.turn);
             area.origin + point(area.size.width * u, area.size.height * v)
         };
-        let rectangle = |[x, y, w, h]: Area| {
-            let a = on_screen((x, y));
-            let b = on_screen((x + w, y + h));
-            Bounds::new(
-                point(a.x.min(b.x), a.y.min(b.y)),
-                size((a.x - b.x).abs(), (a.y - b.y).abs()),
-            )
-        };
+        let rectangle = |inner: Area| self.screen_area(index, area, inner);
         let outline = |bounds: Bounds<Pixels>, window: &mut Window| {
             window.paint_quad(quad(
                 bounds.dilate(px(2.)),

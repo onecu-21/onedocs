@@ -4,7 +4,7 @@ use zip::ZipArchive;
 
 use super::*;
 use crate::{
-    document::CharFormat,
+    document::{CharFormat, Link},
     model::{Align, SpanKind},
 };
 
@@ -291,4 +291,41 @@ fn formatting_every_paragraph_survives_saving() {
         counts.remove("pPr");
     }
     assert_eq!(after, before);
+}
+
+#[test]
+fn sample_links_lead_to_bookmarks_and_addresses() {
+    let Some(bytes) = sample() else { return };
+    let loaded = load(bytes).unwrap();
+    let document = &loaded.document;
+    let text = document.text();
+    let link = |label: &str| {
+        let at = text.find(label).unwrap_or_else(|| panic!("{label}"));
+        document.link_at(at)
+    };
+    // 문서 안 링크는 모두 해당 제목의 책갈피로 간다.
+    for (label, heading) in [
+        ("02  글자", "01  글자"),
+        ("03  표", "02  표"),
+        ("04  필드", "03  필드"),
+        ("05  페이지", "04  페이지"),
+        ("06  수식", "05  수식"),
+        ("표와 차트 섹션으로 이동", "02  표"),
+    ] {
+        let Some(Link::Anchor(name)) = link(label) else {
+            panic!("{label}: {:?}", link(label));
+        };
+        let target = document.bookmark(&name).expect(&name);
+        let paragraph = &text[document.paragraph_at(target)];
+        assert!(paragraph.starts_with(heading), "{label} → {paragraph}");
+    }
+    let Some(Link::Relation(id)) = link("Microsoft Learn") else {
+        panic!("바깥 링크");
+    };
+    assert!(loaded.links[&id].starts_with("https://learn.microsoft.com/"));
+    // 필드로 만든 상호 참조.
+    let reference = text.find("표 상호 참조").unwrap();
+    let result = reference + text[reference..].find("표 1").unwrap();
+    assert!(matches!(document.link_at(result), Some(Link::Anchor(_))));
+    assert_eq!(document.link_at(0), None);
 }

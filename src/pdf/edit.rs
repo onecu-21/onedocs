@@ -54,6 +54,48 @@ pub fn check(bytes: &[u8], pages: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// 파일을 고치지 않고 쪽의 좌표계를 구한다.
+pub fn page_space(document: &Document, page: ObjectId) -> Option<Space> {
+    // 물려받는 속성을 모으려면 사본이 필요하지 않도록, 부모를 따라 직접 찾는다.
+    let inherited = |key: &[u8]| {
+        let mut current = page;
+        for _ in 0..DEPTH_LIMIT {
+            let node = document.get_dictionary(current).ok()?;
+            if let Ok(value) = node.get(key) {
+                return Some(resolve(document, value));
+            }
+            current = node.get(b"Parent").and_then(Object::as_reference).ok()?;
+        }
+        None
+    };
+    let rectangle = |key: &[u8]| -> Option<[f32; 4]> {
+        let values: Vec<f32> = inherited(key)?
+            .as_array()
+            .ok()?
+            .iter()
+            .filter_map(|v| resolve(document, v).as_float().ok())
+            .collect();
+        let [a, b, c, d] = values[..] else {
+            return None;
+        };
+        Some([a.min(c), b.min(d), a.max(c), b.max(d)])
+    };
+    // 상자가 없는 쪽은 뷰어들처럼 레터 용지로 본다.
+    let media = rectangle(b"MediaBox").unwrap_or([0., 0., 612., 792.]);
+    let crop = rectangle(b"CropBox").map_or(media, |c| {
+        [
+            c[0].max(media[0]),
+            c[1].max(media[1]),
+            c[2].min(media[2]),
+            c[3].min(media[3]),
+        ]
+    });
+    let rotate = inherited(b"Rotate")
+        .and_then(|r| r.as_i64().ok())
+        .unwrap_or(0);
+    Some(Space { crop, rotate })
+}
+
 /// 파일의 모든 입력 칸.
 pub fn widgets(bytes: &[u8]) -> Result<Vec<Widget>, String> {
     let mut document = load(bytes)?;
@@ -132,36 +174,9 @@ fn keep_field(
     Some(Object::Reference(field))
 }
 
-/// 쪽의 보기 좌표를 정하는 상자와 회전. `flatten`한 쪽에 쓴다.
+/// 쪽의 보기 좌표를 정하는 상자와 회전.
 fn space(document: &Document, page: ObjectId) -> Result<Space, String> {
-    let page = document.get_dictionary(page).map_err(message)?;
-    let rectangle = |key: &[u8]| -> Option<[f32; 4]> {
-        let array = resolve(document, page.get(key).ok()?).as_array().ok()?;
-        let values: Vec<f32> = array
-            .iter()
-            .filter_map(|v| resolve(document, v).as_float().ok())
-            .collect();
-        let [a, b, c, d] = values[..] else {
-            return None;
-        };
-        Some([a.min(c), b.min(d), a.max(c), b.max(d)])
-    };
-    // 상자가 없는 쪽은 뷰어들처럼 레터 용지로 본다.
-    let media = rectangle(b"MediaBox").unwrap_or([0., 0., 612., 792.]);
-    let crop = rectangle(b"CropBox").map_or(media, |c| {
-        [
-            c[0].max(media[0]),
-            c[1].max(media[1]),
-            c[2].min(media[2]),
-            c[3].min(media[3]),
-        ]
-    });
-    let rotate = page
-        .get(b"Rotate")
-        .ok()
-        .and_then(|r| resolve(document, r).as_i64().ok())
-        .unwrap_or(0);
-    Ok(Space { crop, rotate })
+    page_space(document, page).ok_or_else(|| "쪽의 크기를 읽지 못했습니다".into())
 }
 
 /// 쪽의 주석 목록에 새 주석들을 더한다. `turn`은 이미 `/Rotate`에 더한 회전이다.

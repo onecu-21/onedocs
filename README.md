@@ -11,6 +11,7 @@ A document editor and PDF tool for Windows, built with Rust and GPUI. The interf
 ### 문서 (docx)
 
 - 열기, 편집, 저장. 한글 입력(IME) 지원
+- `Ctrl`+클릭으로 링크와 책갈피로 이동
 - 서식 리본: 글꼴, 크기, 굵게·기울임·밑줄·취소선·형광펜, 글자색, 정렬, 들여쓰기, 줄 간격
 - 표(칸 안 편집), 그림, 머리글·바닥글, 쪽 번호, 구역과 다단 표시
 - 수정하지 않은 문단은 원본 XML 그대로 저장해, 지원하지 않는 요소도 보존
@@ -19,6 +20,7 @@ A document editor and PDF tool for Windows, built with Rust and GPUI. The interf
 ### PDF
 
 - 열람: 확대·축소, 폭 맞춤, 쪽 이동
+- 글자 선택·복사, 웹 링크와 문서 안 링크
 - 페이지 편집: 삭제, 회전, 순서 변경, 합치기, 추출
 - 주석: 형광펜, 메모, 글상자, 서명(그리기·그림)
 - 양식 채우기: 글자 칸, 체크박스, 라디오 단추, 선택 목록
@@ -33,10 +35,14 @@ A document editor and PDF tool for Windows, built with Rust and GPUI. The interf
 - 차트와 수식의 실제 모양, 각주·메모 내용, 변경 내용 추적 표시
 - 머리글·바닥글과 텍스트 상자 안의 편집, 표의 행·열 추가와 삭제
 - 문단 스타일 선택, 글머리 기호·번호 설정, 양쪽 맞춤
-- 암호가 걸린 PDF, PDF의 글자 선택·검색
+- 암호가 걸린 PDF, PDF 검색
 - 인증서 전자서명. PDF를 편집하면 기존 전자서명은 유효하지 않게 됩니다.
 
 자세한 내용과 앞으로의 계획은 [PLAN.md](PLAN.md)에 있습니다.
+
+## 내려받기
+
+[Nightly 빌드](https://github.com/onecu-21/onedocs/releases/tag/nightly)에서 `onedocs-nightly-windows-x64.zip`을 받아 압축을 풀고 `onedocs.exe`를 실행합니다. 매일 밤 최신 코드로 만드는 개발 중 버전이며, 코드 서명이 없어 SmartScreen 경고가 나올 수 있습니다.
 
 ## 빌드
 
