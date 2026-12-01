@@ -1,6 +1,6 @@
 # onedocs
 
-Windows용 문서 편집기이자 PDF 도구입니다. Rust와 [GPUI](https://github.com/zed-industries/zed)로 만들었습니다.
+Windows용 문서 편집기이자 PDF·한글 문서 뷰어입니다. Rust와 [GPUI](https://github.com/zed-industries/zed)로 만들었습니다.
 
 A document editor and PDF tool for Windows, built with Rust and GPUI. The interface is in Korean.
 
@@ -25,6 +25,15 @@ A document editor and PDF tool for Windows, built with Rust and GPUI. The interf
 - 주석: 형광펜, 메모, 글상자, 서명(그리기·그림)
 - 양식 채우기: 글자 칸, 체크박스, 라디오 단추, 선택 목록
 
+### 한글 (hwp, hwpx)
+
+- 열람: 확대·축소, 폭 맞춤, 쪽 이동
+- 글 고치기: 본문과 표 칸 안의 입력(한글 IME), 지우기, 문단 나누기·합치기, 선택, 복사·잘라내기·붙여넣기, 되돌리기
+- 저장은 **다른 이름 저장**이 기본입니다(`이름-수정.hwp`). 원본을 덮어쓸 때는 `.bak`으로 백업합니다.
+- 인쇄, PDF로 저장
+- 읽기, 쪽 배치, 고치기는 [rhwp](https://github.com/edwardkim/rhwp)를 사용합니다. 한글(한컴오피스) 화면과 글꼴·줄바꿈이 다를 수 있고, **저장한 파일을 한컴오피스에서 여는 것은 아직 확인하지 못했습니다.**
+- 아직 안 되는 것: 서식(글꼴·굵게 등) 바꾸기, 그림·각주가 글자처럼 들어 있는 문단의 글 고치기, 표의 행·열 추가, 머리글·바닥글 편집
+
 ### 인쇄
 
 - 미리보기가 있는 Windows 인쇄 창
@@ -35,7 +44,9 @@ A document editor and PDF tool for Windows, built with Rust and GPUI. The interf
 - 차트와 수식의 실제 모양, 각주·메모 내용, 변경 내용 추적 표시
 - 머리글·바닥글과 텍스트 상자 안의 편집, 표의 행·열 추가와 삭제
 - 문단 스타일 선택, 글머리 기호·번호 설정, 양쪽 맞춤
-- 암호가 걸린 PDF, PDF 검색
+- 암호가 걸린 문서(PDF, 한글), 검색
+- 한컴 수식 글꼴(HyhwpEQ)이 없는 PC에서 그 글꼴을 쓴 글자(□나 다른 모양으로 보임)
+- hwp 문서 안의 링크로 이동, 글자 선택(화면에서 복사는 고칠 때와 같은 선택을 씁니다)
 - 인증서 전자서명. PDF를 편집하면 기존 전자서명은 유효하지 않게 됩니다.
 
 자세한 내용과 앞으로의 계획은 [PLAN.md](PLAN.md)에 있습니다.
@@ -46,7 +57,7 @@ A document editor and PDF tool for Windows, built with Rust and GPUI. The interf
 
 | 파일 | 용도 |
 |---|---|
-| `onedocs-nightly-windows-x64.msi` | 설치. 현재 사용자에게만 설치하며 관리자 권한이 필요 없습니다. 시작 메뉴·바탕화면 바로가기를 만들고 `.docx`, `.pdf`의 "연결 프로그램"에 추가합니다(기본 앱은 바꾸지 않습니다). |
+| `onedocs-nightly-windows-x64.msi` | 설치. 현재 사용자에게만 설치하며 관리자 권한이 필요 없습니다. 시작 메뉴·바탕화면 바로가기를 만들고 `.docx`, `.pdf`, `.hwp`, `.hwpx`의 "연결 프로그램"에 추가합니다(기본 앱은 바꾸지 않습니다). |
 | `onedocs-nightly-windows-x64.exe` | 설치 없이 바로 실행 |
 | `onedocs-nightly-windows-x64.zip` | 실행 파일과 라이선스 묶음 |
 
@@ -71,6 +82,7 @@ cd onedocs
 cargo run --release                      # 빈 문서
 cargo run --release -- 파일.docx         # 문서 열기
 cargo run --release -- 파일.pdf          # PDF 열기
+cargo run --release -- 파일.hwp          # 한글 문서 열기 (.hwpx 포함)
 cargo run --release -- --print-to-pdf 입력.docx 출력.pdf
 ```
 
@@ -106,12 +118,13 @@ cargo clippy --all-targets -- -D warnings
 | `src/docx/` | docx 읽기·쓰기 |
 | `src/layout/` | 문단, 표, 쪽 배치 |
 | `src/pdf/` | PDF 열람, 페이지 편집, 주석, 양식 |
+| `src/hwp/` | hwp·hwpx 편집 화면(`view`), rhwp 편집 엔진(`engine`), 쪽 그리기(`raster`), 인쇄·PDF 변환 |
 | `src/print/` | 인쇄와 미리보기 |
 | `src/ui.rs`, `src/input.rs`, `src/files.rs` | 공통 UI, 입력 칸, 안전한 저장 |
 
 ## 사용한 라이브러리
 
-[GPUI](https://github.com/zed-industries/zed) (화면) · [hayro](https://github.com/LaurenzV/hayro) (PDF 그리기) · [lopdf](https://github.com/J-F-Liu/lopdf) (PDF 편집) · [roxmltree](https://github.com/RazrFalcon/roxmltree), [zip](https://github.com/zip-rs/zip2) (docx) · [windows-rs](https://github.com/microsoft/windows-rs) (인쇄)
+[GPUI](https://github.com/zed-industries/zed) (화면) · [hayro](https://github.com/LaurenzV/hayro) (PDF 그리기) · [lopdf](https://github.com/J-F-Liu/lopdf) (PDF 편집) · [roxmltree](https://github.com/RazrFalcon/roxmltree), [zip](https://github.com/zip-rs/zip2) (docx) · [rhwp](https://github.com/edwardkim/rhwp) (한글 문서) · [windows-rs](https://github.com/microsoft/windows-rs) (인쇄)
 
 각 라이브러리는 해당 라이선스를 따릅니다.
 

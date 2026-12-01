@@ -74,6 +74,16 @@
         <RegistryValue Key="shell\open\command" Type="string"
                        Value="&quot;[INSTALLFOLDER]onedocs.exe&quot; &quot;%1&quot;" />
       </RegistryKey>
+      <RegistryKey Root="HKCU" Key="Software\Classes\onedocs.hwp" ForceDeleteOnUninstall="yes">
+        <RegistryValue Type="string" Value="onedocs HWP" />
+        <RegistryValue Key="DefaultIcon" Type="string" Value="[INSTALLFOLDER]onedocs.exe,0" />
+        <RegistryValue Key="shell\open\command" Type="string"
+                       Value="&quot;[INSTALLFOLDER]onedocs.exe&quot; &quot;%1&quot;" />
+      </RegistryKey>
+      <RegistryValue Root="HKCU" Key="Software\Classes\.hwp\OpenWithProgids"
+                     Name="onedocs.hwp" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.hwpx\OpenWithProgids"
+                     Name="onedocs.hwp" Type="string" Value="" />
       <RegistryValue Root="HKCU" Key="Software\Classes\.docx\OpenWithProgids"
                      Name="onedocs.docx" Type="string" Value="" />
       <RegistryValue Root="HKCU" Key="Software\Classes\.pdf\OpenWithProgids"

@@ -14,9 +14,14 @@ hayro = "0.9.0"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "tiff", "webp"] }
 lopdf = { version = "0.47.0", default-features = false }
 raw-window-handle = "0.6"
+# HWP·HWPX 읽기와 배치
+rhwp = { version = "=0.9.1", default-features = false }
+resvg = "0.45"
 roxmltree = "0.21.2"
+serde_json = "1"
 skrifa = "0.44"
 unicode-segmentation = "1"
+usvg = "0.45"
 windows = { version = "0.62", features = ["Foundation", "Foundation_Collections", "Graphics_Printing", "Win32_Foundation", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Imaging", "Win32_Graphics_Printing", "Win32_Storage_Xps_Printing", "Win32_System_Com", "Win32_System_WinRT", "Win32_System_WinRT_Printing", "Win32_UI_Shell"] }
 windows-core = "0.62"
 windows-future = "0.3"
@@ -26,6 +31,11 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 # [patch]는 의존성에서 상속되지 않으므로 Zed 루트 Cargo.toml의 것을 옮겨 둔다.
 [patch.crates-io]
 async-task = { git = "https://github.com/smol-rs/async-task", rev = "41fd3359c75e221bd8b187a8ee361aa309c1714c" }
+
+# 웹 전용인 gpui_web은 unicode-properties를 =0.1.3으로 고정해 rhwp와 충돌한다.
+# Windows 빌드에는 쓰이지 않으므로 빈 크레이트로 바꾼다.
+[patch."https://github.com/zed-industries/zed"]
+gpui_web = { path = "patches/gpui_web" }
 
 [profile.dev]
 debug = "limited"

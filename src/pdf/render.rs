@@ -2,6 +2,7 @@
 //! PDF 객체와 글꼴 캐시는 그 스레드를 벗어나지 않는다.
 
 use std::{
+    collections::HashMap,
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
@@ -17,6 +18,8 @@ use hayro::{
     vello_cpu::color::palette::css::WHITE,
 };
 use image::{Frame, RgbaImage};
+
+use crate::hwp::{self, Hwp};
 
 /// 한 파일의 최대 크기.
 const FILE_LIMIT: u64 = 512 * 1024 * 1024;
@@ -44,19 +47,29 @@ pub enum Event {
 pub fn spawn(input: Input) -> (mpsc::Sender<Vec<Request>>, UnboundedReceiver<Event>) {
     let (requests, incoming) = mpsc::channel();
     let (events, outgoing) = unbounded();
-    thread::spawn(move || {
-        if let Err(message) = serve(input, &incoming, &events) {
-            let _ = events.unbounded_send(Event::Failed(message));
-        }
-    });
+    let failed = events.clone();
+    let started = thread::Builder::new()
+        .stack_size(hwp::STACK_SIZE)
+        .spawn(move || {
+            if let Err(message) = serve(input, &incoming, &events) {
+                let _ = events.unbounded_send(Event::Failed(message));
+            }
+        });
+    if let Err(error) = started {
+        let _ = failed.unbounded_send(Event::Failed(error.to_string()));
+    }
     (requests, outgoing)
 }
 
-/// 렌더링할 PDF.
+/// 렌더링할 문서.
 #[derive(Clone)]
 pub enum Input {
+    /// 확장자에 따라 PDF나 HWP로 읽는다.
     File(PathBuf),
+    /// PDF.
     Memory(Arc<Vec<u8>>),
+    /// HWP, HWPX.
+    Hwp(Arc<Vec<u8>>),
 }
 
 /// 크기 제한 안에서 파일을 읽는다.
@@ -175,8 +188,12 @@ fn serve(
     events: &UnboundedSender<Event>,
 ) -> Result<(), String> {
     let source = match input {
+        Input::File(path) if hwp::is_hwp(&path) => {
+            return serve_hwp(&read(&path)?, requests, events);
+        }
         Input::File(path) => Source::open(&path)?,
         Input::Memory(bytes) => Source::parse(bytes.as_ref().clone())?,
+        Input::Hwp(bytes) => return serve_hwp(&bytes, requests, events),
     };
     if events
         .unbounded_send(Event::Opened(source.sizes()?))
@@ -186,13 +203,61 @@ fn serve(
     }
 
     let mut renderer = source.renderer();
+    answer(requests, events, |request| {
+        renderer
+            .render(request.page, request.scale)
+            .and_then(render_image)
+    });
+    Ok(())
+}
+
+/// HWP는 요청받은 쪽만 한 쪽짜리 PDF로 바꿔 두고 그린다.
+fn serve_hwp(
+    bytes: &[u8],
+    requests: &mpsc::Receiver<Vec<Request>>,
+    events: &UnboundedSender<Event>,
+) -> Result<(), String> {
+    let document = Hwp::open(bytes)?;
+    if events
+        .unbounded_send(Event::Opened(document.sizes()?))
+        .is_err()
+    {
+        return Ok(());
+    }
+
+    let settings = settings();
+    // 바꾸지 못한 쪽도 기억해, 되풀이해 시도하지 않는다.
+    let mut converted: HashMap<usize, Option<Source>> = HashMap::new();
+    answer(requests, events, |request| {
+        let page = converted.entry(request.page).or_insert_with(|| {
+            let number = u32::try_from(request.page).ok()?;
+            let bytes = Arc::new(document.pdf(&[number]).ok()?);
+            Source::parse(Arc::unwrap_or_clone(bytes)).ok()
+        });
+        let pdf = &page.as_ref()?.pdf;
+        catch_unwind(AssertUnwindSafe(|| {
+            draw(pdf, &RenderCache::new(), &settings, 0, request.scale)
+        }))
+        .ok()
+        .flatten()
+        .and_then(render_image)
+    });
+    Ok(())
+}
+
+/// 요청을 받는 대로 `render`로 그려 보낸다. 연결이 끊기면 끝난다.
+fn answer(
+    requests: &mpsc::Receiver<Vec<Request>>,
+    events: &UnboundedSender<Event>,
+    mut render: impl FnMut(Request) -> Option<Arc<RenderImage>>,
+) {
     let mut queue = Vec::new();
     loop {
         // 할 일이 없으면 기다리고, 있으면 새 목록만 확인한다.
         if queue.is_empty() {
             match requests.recv() {
                 Ok(list) => queue = list,
-                Err(_) => return Ok(()),
+                Err(_) => return,
             }
         }
         while let Ok(list) = requests.try_recv() {
@@ -202,11 +267,9 @@ fn serve(
             continue;
         }
         let request: Request = queue.remove(0);
-        let image = renderer
-            .render(request.page, request.scale)
-            .and_then(render_image);
+        let image = render(request);
         if events.unbounded_send(Event::Page(request, image)).is_err() {
-            return Ok(());
+            return;
         }
         // 그리는 동안 온 목록은 이 결과를 받기 전에 만든 것이므로 방금 그린 쪽을 뺀다.
         // 그 뒤에 오는 같은 요청은 다시 필요해진 것이므로 그대로 그린다.
@@ -360,6 +423,62 @@ mod tests {
         });
         drop(requests);
         std::fs::remove_file(path).unwrap();
+    }
+
+    /// rhwp의 빈 문서에 글을 넣어 만든 (HWP, HWPX) 시험 문서.
+    fn test_documents(line: &str) -> [(&'static str, Vec<u8>); 2] {
+        let mut core = rhwp::DocumentCore::new_empty();
+        core.create_blank_document_native().unwrap();
+        core.insert_text_native(0, 0, 0, line).unwrap();
+        [
+            ("hwp", core.export_hwp_native().unwrap()),
+            ("hwpx", core.export_hwpx_native().unwrap()),
+        ]
+    }
+
+    #[test]
+    fn opens_and_renders_hwp_pages() {
+        for (extension, bytes) in test_documents("OneDocs 한글 시험") {
+            let path = std::env::temp_dir()
+                .join(format!("onedocs-{}-render.{extension}", std::process::id()));
+            std::fs::write(&path, &bytes).unwrap();
+            // 파일 경로(명령줄 인쇄)와 메모리(화면) 두 방식으로 연다.
+            for input in [Input::File(path.clone()), Input::Hwp(Arc::new(bytes))] {
+                let (requests, mut events) = spawn(input);
+                block_on(async {
+                    let Some(Event::Opened(sizes)) = events.next().await else {
+                        panic!("{extension} 열기 실패");
+                    };
+                    // A4.
+                    assert_eq!(sizes.len(), 1);
+                    assert!((sizes[0].0 - 595.).abs() < 1. && (sizes[0].1 - 842.).abs() < 1.);
+                    for scale in [1., 2.] {
+                        let request = Request { page: 0, scale };
+                        requests.send(vec![request]).unwrap();
+                        let Some(Event::Page(done, Some(image))) = events.next().await else {
+                            panic!("{extension} 그리기 실패");
+                        };
+                        assert_eq!(done, request);
+                        // 흰 바탕에 어두운 글자가 있다.
+                        let pixels = image.as_bytes(0).unwrap();
+                        assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[0] < 128));
+                    }
+                    // 없는 쪽을 요청해도 계속 동작한다.
+                    let request = Request { page: 9, scale: 1. };
+                    requests.send(vec![request]).unwrap();
+                    assert!(matches!(
+                        events.next().await,
+                        Some(Event::Page(done, None)) if done == request
+                    ));
+                });
+            }
+            let output = path.with_extension(format!("{extension}.pdf"));
+            let saved = hwp::export(Arc::new(std::fs::read(&path).unwrap()), output.clone());
+            block_on(saved).unwrap().unwrap();
+            assert!(std::fs::read(&output).unwrap().starts_with(b"%PDF"));
+            std::fs::remove_file(output).unwrap();
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]

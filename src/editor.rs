@@ -271,8 +271,8 @@ impl Editor {
     }
 
     fn open_chosen(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if crate::is_pdf(&path) {
-            return cx.defer(move |cx| crate::open_pdf_window(path, cx));
+        if crate::opens_in_viewer(&path) {
+            return cx.defer(move |cx| crate::open_in_window(path, cx));
         }
         if !self.document().is_modified() {
             return self.load_path(&path, cx);

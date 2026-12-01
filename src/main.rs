@@ -5,6 +5,7 @@ mod document;
 mod docx;
 mod editor;
 mod files;
+mod hwp;
 mod input;
 mod layout;
 mod model;
@@ -22,11 +23,17 @@ use gpui_platform::application;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use editor::Editor;
+use hwp::HwpView;
 use pdf::PdfView;
 
 pub fn is_pdf(path: &Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+}
+
+/// 편집기가 아니라 PDF 화면에서 여는 파일인지.
+pub fn opens_in_viewer(path: &Path) -> bool {
+    is_pdf(path) || hwp::is_hwp(path)
 }
 
 /// 문서의 링크에서 바로 열어도 되는 주소인지. 파일이나 프로그램을 여는 주소는 막는다.
@@ -52,7 +59,7 @@ pub fn window_handle(window: &Window) -> isize {
 
 /// `--print-to-pdf 입력 출력`: 창을 거쳐 PDF로 인쇄한 뒤 끝낸다.
 fn print_to_pdf(input: PathBuf, output: PathBuf, cx: &mut App) {
-    let done = if is_pdf(&input) {
+    let done = if opens_in_viewer(&input) {
         print::save_pdf(
             file_name(&input),
             print::Content::Pdf(pdf::render::Input::File(input)),
@@ -140,12 +147,40 @@ pub fn open_pdf_window(path: PathBuf, cx: &mut App) {
     }
 }
 
+/// 파일 종류에 맞는 창으로 연다.
+pub fn open_in_window(path: PathBuf, cx: &mut App) {
+    if hwp::is_hwp(&path) {
+        open_hwp_window(path, cx)
+    } else if is_pdf(&path) {
+        open_pdf_window(path, cx)
+    } else {
+        open_editor_window(Some(path), cx)
+    }
+}
+
+pub fn open_hwp_window(path: PathBuf, cx: &mut App) {
+    let options = window_options(cx);
+    let opened = cx.open_window(options, |window, cx| {
+        let view = cx.new(|cx| HwpView::new(path, cx));
+        let closing = view.clone();
+        window.on_window_should_close(cx, move |window, cx| {
+            closing.update(cx, |view, cx| view.should_close(window, cx))
+        });
+        window.focus(&view.focus_handle(cx), cx);
+        view
+    });
+    if let Err(error) = opened {
+        eprintln!("창을 열 수 없습니다: {error}");
+    }
+}
+
 fn main() {
     application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(|cx: &mut App| {
             editor::bind_keys(cx);
             pdf::bind_keys(cx);
+            hwp::bind_keys(cx);
             input::bind_keys(cx);
             let mut arguments = std::env::args_os().skip(1).map(PathBuf::from);
             let first = arguments.next();
@@ -160,7 +195,7 @@ fn main() {
             }
             // 명령줄로 받은 파일을 연다.
             match first {
-                Some(path) if is_pdf(&path) => open_pdf_window(path, cx),
+                Some(path) if opens_in_viewer(&path) => open_in_window(path, cx),
                 path => open_editor_window(path, cx),
             }
             cx.activate(true);

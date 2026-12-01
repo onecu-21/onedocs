@@ -615,7 +615,7 @@ impl PdfView {
 
     fn open_chosen(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if !crate::is_pdf(&path) {
-            return cx.defer(move |cx| crate::open_editor_window(Some(path), cx));
+            return cx.defer(move |cx| crate::open_in_window(path, cx));
         }
         if self.saving {
             self.status = Some("저장이 끝난 뒤에 열어 주세요".into());
