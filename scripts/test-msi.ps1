@@ -25,7 +25,12 @@ function Assert([bool]$condition, [string]$what) {
 
 # 설치된 onedocs의 (이름, 버전) 목록.
 function Get-Installed {
-    Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
+    # 관리자 권한으로 설치하면 HKLM에, 아니면 HKCU에 기록된다.
+    $roots = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
+        'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
+        'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+    $roots |
+        ForEach-Object { Get-ChildItem $_ -ErrorAction SilentlyContinue } |
         ForEach-Object { Get-ItemProperty $_.PSPath } |
         Where-Object { $_.DisplayName -eq 'onedocs' } |
         ForEach-Object { $_.DisplayVersion }
