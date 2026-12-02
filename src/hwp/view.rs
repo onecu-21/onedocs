@@ -13,10 +13,10 @@ use std::{
 
 use gpui::{
     App, BorderStyle, Bounds, ClipboardItem, Context, Corners, DispatchPhase, ElementInputHandler,
-    EntityInputHandler, FocusHandle, Focusable, KeyBinding, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point, PromptLevel, RenderImage,
-    ScrollEvent, ScrollHandle, SharedString, UTF16Selection, Window, actions, canvas, div, fill,
-    point, prelude::*, px, quad, rgb, rgba, size,
+    EntityInputHandler, FocusHandle, Focusable, KeyBinding, LongPressEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, PinchEvent, Pixels, Point,
+    PromptLevel, RenderImage, ScrollEvent, ScrollHandle, SharedString, TouchPhase, UTF16Selection,
+    Window, actions, canvas, div, fill, point, prelude::*, px, quad, rgb, rgba, size,
 };
 
 use super::{
@@ -139,6 +139,54 @@ struct Rendered {
     image: Option<Arc<RenderImage>>,
 }
 
+/// `offset`(글자 번호)에 있는 낱말의 (시작, 끝). 낱말 글자가 아니면 `None`.
+/// 글자 사이 위치가 낱말 끝이면 그 낱말로 본다.
+fn word_range(text: &str, offset: usize) -> Option<(usize, usize)> {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let chars: Vec<char> = text.chars().collect();
+    let hit = [offset, offset.wrapping_sub(1)]
+        .into_iter()
+        .find(|&i| chars.get(i).is_some_and(|&c| word(c)))?;
+    let mut start = hit;
+    while start > 0 && word(chars[start - 1]) {
+        start -= 1;
+    }
+    let mut end = hit + 1;
+    while end < chars.len() && word(chars[end]) {
+        end += 1;
+    }
+    Some((start, end))
+}
+
+/// 길게 누르면 낱말을 고르고, 누른 채 끌면 선택을 넓힌다.
+fn select_with_long_press(entity: &gpui::Entity<HwpView>, window: &mut Window) {
+    let entity = entity.clone();
+    let area = window.content_mask().bounds;
+    window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble {
+            return;
+        }
+        match event.phase {
+            TouchPhase::Started if area.contains(&event.start_position) => {
+                let claimed = entity.update(cx, |view, cx| {
+                    view.touch_select(event.start_position, window, cx)
+                });
+                // 가져가야 이어지는 끌기가 스크롤이 되지 않는다.
+                if claimed {
+                    window.prevent_default();
+                }
+            }
+            TouchPhase::Moved => {
+                entity.update(cx, |view, cx| view.touch_extend(event.position, window, cx));
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                entity.update(cx, |view, _| view.touch_selecting = false);
+            }
+            TouchPhase::Started => {}
+        }
+    });
+}
+
 /// 글자 번호를 UTF-16 단위로.
 fn to_utf16(text: &str, index: usize) -> usize {
     text[..byte_at(text, index)].encode_utf16().count()
@@ -182,6 +230,8 @@ pub struct HwpView {
     /// 위아래로 움직일 때 지킬 가로 위치.
     preferred_x: Option<f64>,
     dragging: bool,
+    /// 길게 눌러 글을 고르는 중인지.
+    touch_selecting: bool,
     /// 마지막 입력이 끝난 곳과 시각. 이어지는 입력을 한 번에 되돌리게 한다.
     typing: Option<(Pos, Instant)>,
     reveal: bool,
@@ -237,6 +287,7 @@ impl HwpView {
             marked: None,
             preferred_x: None,
             dragging: false,
+            touch_selecting: false,
             typing: None,
             reveal: false,
             fonts: raster::fonts(),
@@ -761,9 +812,85 @@ impl HwpView {
                 self.typing = None;
                 self.preferred_x = None;
                 self.status = None;
+                // 두 번 누르면(두 번 탭도) 그 낱말을 고른다.
+                if event.click_count == 2 {
+                    self.select_word();
+                }
                 self.moved(window, cx);
             }
             Err(error) => self.fail(error, cx),
+        }
+    }
+
+    /// 커서가 있는 낱말을 고른다. 낱말 위가 아니면 아무것도 하지 않는다. 골랐으면 참.
+    fn select_word(&mut self) -> bool {
+        let Some(caret) = self.caret.clone() else {
+            return false;
+        };
+        let Some(text) = self.engine.as_ref().and_then(|e| e.text(&caret).ok()) else {
+            return false;
+        };
+        let Some((start, end)) = word_range(&text, caret.scalar_offset as usize) else {
+            return false;
+        };
+        let at = |offset: usize| Pos {
+            scalar_offset: offset as u32,
+            ..caret.clone()
+        };
+        self.anchor = Some(at(start));
+        self.caret = Some(at(end));
+        true
+    }
+
+    /// 길게 누른 자리의 낱말을 고른다. 낱말이 없으면 거짓.
+    fn touch_select(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        window.focus(&self.focus_handle, cx);
+        let Some(engine) = &self.engine else {
+            return false;
+        };
+        let Some((page, x, y)) = self.page_at(position, false) else {
+            return false;
+        };
+        let Ok((hit, _)) = engine.hit(page, x, y) else {
+            return false;
+        };
+        self.caret = Some(hit.clone());
+        self.anchor = Some(hit);
+        self.marked = None;
+        self.typing = None;
+        self.preferred_x = None;
+        self.touch_selecting = self.select_word();
+        self.moved(window, cx);
+        self.touch_selecting
+    }
+
+    /// 길게 누른 채 끌면 선택을 넓힌다.
+    fn touch_extend(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.touch_selecting {
+            return;
+        }
+        let (Some(engine), Some(anchor)) = (&self.engine, self.anchor.clone()) else {
+            return;
+        };
+        let Some((page, x, y)) = self.page_at(position, true) else {
+            return;
+        };
+        if let Ok((hit, _)) = engine.hit(page, x, y)
+            && hit.same_container(&anchor)
+            && self.caret.as_ref() != Some(&hit)
+        {
+            self.caret = Some(hit);
+            self.moved(window, cx);
         }
     }
 
@@ -1380,6 +1507,7 @@ impl HwpView {
 
 impl Render for HwpView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::touch::update(window);
         let dirty = if self.dirty() { " •" } else { "" };
         let title = format!("{}{dirty} - OneDocs", self.name());
         if self.title != title {
@@ -1441,6 +1569,12 @@ impl Render for HwpView {
                 this.export_pdf(&ExportPdf, window, cx)
             ),
         ];
+        // 터치 키보드를 보이거나 숨긴다. 마지막 입력이 터치일 때만 둔다.
+        let touching = crate::touch::active();
+        let file_actions: Vec<_> = file_actions
+            .into_iter()
+            .chain(touching.then(ui::keyboard_button))
+            .collect();
         let page = if self.sizes.is_empty() {
             String::new()
         } else {
@@ -1462,6 +1596,18 @@ impl Render for HwpView {
                     .on_click(cx.listener(|this, _, window, cx| this.history(false, window, cx))),
             )
             .child(ui::status(self.status.clone()))
+            // 키보드가 없으면 Ctrl+C, Ctrl+V를 못 누르므로 단추를 둔다.
+            .when(touching, |bar| {
+                bar.child(tool!("copy", "복사", this, _w, cx, this.copy(cx)))
+                    .child(tool!(
+                        "paste",
+                        "붙여넣기",
+                        this,
+                        window,
+                        cx,
+                        this.paste(window, cx)
+                    ))
+            })
             .child(tool!(
                 "zoom-out",
                 "−",
@@ -1548,6 +1694,10 @@ impl Render for HwpView {
                 .overflow_scroll()
                 .track_scroll(&self.scroll)
                 .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+                // 두 손가락(또는 터치패드)으로 모으거나 벌려 확대·축소한다.
+                .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
+                    this.set_zoom(this.zoom * (1. + event.delta), cx)
+                }))
                 .child(
                     div()
                         .flex_none()
@@ -1561,6 +1711,7 @@ impl Render for HwpView {
                                 |_, _, _| (),
                                 move |bounds, _, window, cx| {
                                     zoom_with_wheel(&entity, window);
+                                    select_with_long_press(&entity, window);
                                     entity.update(cx, |view, cx| view.paint(bounds, window, cx))
                                 },
                             )
@@ -1591,4 +1742,24 @@ fn zoom_with_wheel(entity: &gpui::Entity<HwpView>, window: &mut Window) {
         }
         cx.stop_propagation();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_word_around_a_position() {
+        let text = "한글 문서, abc_1 시험";
+        assert_eq!(word_range(text, 0), Some((0, 2)));
+        // 글자 사이 위치가 낱말 끝이면 그 낱말이다.
+        assert_eq!(word_range(text, 2), Some((0, 2)));
+        assert_eq!(word_range(text, 4), Some((3, 5)));
+        assert_eq!(word_range(text, 8), Some((7, 12)));
+        // 낱말 사이의 빈 곳과 문장 부호는 낱말이 아니다.
+        assert_eq!(word_range(text, 3).map(|r| r.0), Some(3));
+        assert_eq!(word_range(" ", 0), None);
+        assert_eq!(word_range("", 0), None);
+        assert_eq!(word_range("가", 5), None);
+    }
 }

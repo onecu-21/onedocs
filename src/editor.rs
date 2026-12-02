@@ -620,11 +620,16 @@ impl Editor {
                     .on_click(cx.listener(|this, _, window, cx| this.$method(&$action, window, cx)))
             };
         }
-        vec![
+        let mut actions = vec![
             file!("open", "열기", open, Open),
             file!("save", "저장", save, Save),
             file!("print", "인쇄", print, Print),
-        ]
+        ];
+        // 터치 키보드를 보이거나 숨긴다. 마지막 입력이 터치일 때만 둔다.
+        if crate::touch::active() {
+            actions.push(ui::keyboard_button());
+        }
+        actions
     }
 
     /// 고른 글꼴을 적용한다.
@@ -1260,6 +1265,7 @@ impl EntityInputHandler for Editor {
 
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::touch::update(window);
         let layout = self.layout(window);
         if std::mem::take(&mut self.reveal_cursor) {
             self.scroll_to_cursor(&layout);

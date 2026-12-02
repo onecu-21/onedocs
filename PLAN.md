@@ -75,6 +75,12 @@ Windows용 오피스 프로그램. 문서 편집기부터 만든다.
 - [ ] 글꼴 선택, 사용자 지정 색
 - [ ] 줄 간격, 들여쓰기, 글머리 기호·번호, 문단 스타일 설정
 
+### 터치
+
+- [ ] 실제 터치스크린 기기에서 느낌 확인: 끌기 스크롤, 핀치, 길게 눌러 선택, 터치 키보드 (CI 시험 없음. 이 PC에서는 Windows 터치 주입으로 스크롤·핀치·길게 누르기를 확인했다)
+- [ ] 선택 손잡이, 길게 눌러 나오는 메뉴, docx 편집기 터치 선택
+- [ ] 터치 키보드를 글 입력 때 자동으로 띄우기 (지금은 "키보드" 단추)
+
 ### hwp·hwpx
 
 - [ ] 서식 바꾸기, 표 행·열 편집, 머리글·바닥글·각주·글상자 안 편집
@@ -122,6 +128,7 @@ cargo clippy --all-targets -- -D warnings
 
 - GPUI를 올릴 때는 `Cargo.toml`의 `gpui`, `gpui_platform`의 `rev`를 함께 바꾼다.
 - `patches/gpui_web`은 rhwp와의 버전 충돌을 피하는 빈 대체 크레이트다. GPUI를 올릴 때 충돌이 남았는지 확인한다.
+- `patches/gpui_windows`는 GPUI의 Windows 부분에 터치스크린 입력(`src/touch.rs`, `events.rs`의 `WM_POINTER`)을 더한 복사본이다. GPUI를 올릴 때는 원본의 바뀐 곳을 다시 옮겨야 한다. onesheet에도 같은 복사본이 있다.
 - 시험 문서: `DOCX_Feature_Lab.docx` (합성 데이터). 일부 테스트는 이 파일이 없으면 건너뛴다.
 
 ## 코드 구조

@@ -22,7 +22,7 @@ serde_json = "1"
 skrifa = "0.44"
 unicode-segmentation = "1"
 usvg = "0.45"
-windows = { version = "0.62", features = ["Foundation", "Foundation_Collections", "Graphics_Printing", "Win32_Foundation", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Imaging", "Win32_Graphics_Printing", "Win32_Storage_Xps_Printing", "Win32_System_Com", "Win32_System_WinRT", "Win32_System_WinRT_Printing", "Win32_UI_Shell"] }
+windows = { version = "0.62", features = ["Foundation", "Foundation_Collections", "Graphics_Printing", "Win32_Foundation", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Imaging", "Win32_Graphics_Printing", "Win32_Storage_Xps_Printing", "Win32_System_Com", "Win32_System_WinRT", "Win32_System_WinRT_Printing", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 windows-core = "0.62"
 windows-future = "0.3"
 windows-numerics = "0.3"
@@ -36,6 +36,8 @@ async-task = { git = "https://github.com/smol-rs/async-task", rev = "41fd3359c75
 # Windows 빌드에는 쓰이지 않으므로 빈 크레이트로 바꾼다.
 [patch."https://github.com/zed-industries/zed"]
 gpui_web = { path = "patches/gpui_web" }
+# 터치스크린 입력을 더한 gpui_windows (patches/gpui_windows/Cargo.toml 참고)
+gpui_windows = { path = "patches/gpui_windows" }
 
 [profile.dev]
 debug = "limited"

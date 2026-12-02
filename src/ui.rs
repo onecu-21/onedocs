@@ -18,7 +18,6 @@ const ACTIVE: u32 = 0xe9e9ec;
 const BRAND: u32 = 0x2563eb;
 /// 창을 닫는 단추에 마우스를 올렸을 때의 색.
 const CLOSE_HOVER: u32 = 0xe81123;
-const TITLE_HEIGHT: f32 = 40.;
 
 /// 로고: 모서리가 둥근 파란 네모에 흰 가로줄 셋. 앱 아이콘(`assets/onedocs.ico`)과 같다.
 pub fn logo() -> Div {
@@ -70,7 +69,7 @@ pub fn title_bar(window: &Window, name: String, actions: Vec<Stateful<Div>>) -> 
         .flex()
         .flex_none()
         .items_center()
-        .h(px(TITLE_HEIGHT))
+        .h(px(if crate::touch::active() { 52. } else { 40. }))
         .bg(rgb(SURFACE))
         .border_b_1()
         .border_color(rgb(LINE))
@@ -178,7 +177,7 @@ pub fn toolbar() -> Div {
         .flex_none()
         .items_center()
         .gap_0p5()
-        .h(px(44.))
+        .h(px(if crate::touch::active() { 54. } else { 44. }))
         .px_3()
         .overflow_hidden()
         .bg(rgb(SURFACE))
@@ -194,8 +193,8 @@ fn base(id: &'static str) -> Stateful<Div> {
         .flex_none()
         .items_center()
         .justify_center()
-        .h(px(28.))
-        .min_w(px(28.))
+        .h(px(crate::touch::target()))
+        .min_w(px(crate::touch::target()))
         .px_2()
         .rounded_md()
         .cursor_pointer()
@@ -234,4 +233,13 @@ pub fn caption(text: impl Into<SharedString>) -> Div {
         .px_1()
         .text_color(rgb(MUTED))
         .child(text.into())
+}
+
+/// 터치 키보드를 보이거나 숨기는 단추. 마지막 입력이 터치일 때만 보여 준다.
+pub fn keyboard_button() -> Stateful<Div> {
+    button("keyboard", "키보드").on_click(|_, _, _| {
+        if let Err(error) = crate::touch::toggle_keyboard() {
+            eprintln!("{error}");
+        }
+    })
 }

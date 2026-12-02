@@ -20,9 +20,10 @@ use std::{
 use futures::StreamExt;
 use gpui::{
     App, BorderStyle, Bounds, Context, Corners, DispatchPhase, FocusHandle, Focusable, KeyBinding,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point,
-    PromptLevel, RenderImage, ScrollEvent, ScrollHandle, SharedString, Task, TextAlign, TextRun,
-    Window, actions, canvas, div, fill, font, point, prelude::*, px, quad, rgb, size,
+    LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions,
+    PinchEvent, Pixels, Point, PromptLevel, RenderImage, ScrollEvent, ScrollHandle, SharedString,
+    Task, TextAlign, TextRun, TouchPhase, Window, actions, canvas, div, fill, font, point,
+    prelude::*, px, quad, rgb, size,
 };
 use image::{Frame, RgbaImage, imageops};
 
@@ -187,6 +188,8 @@ pub struct PdfView {
     saving: bool,
     /// 저장하지 않고 닫기로 확인했는지.
     discard: bool,
+    /// 길게 눌러 글을 고르는 중인지.
+    touch_selecting: bool,
     /// 마지막으로 그린 내용 영역.
     content: Bounds<Pixels>,
     focus_handle: FocusHandle,
@@ -272,6 +275,7 @@ impl PdfView {
             needs_backup: None,
             saving: false,
             discard: false,
+            touch_selecting: false,
             content: Bounds::default(),
             focus_handle: cx.focus_handle(),
             scroll: ScrollHandle::new(),
@@ -1326,6 +1330,7 @@ impl Focusable for PdfView {
 
 impl Render for PdfView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::touch::update(window);
         let modified = if self.pages.is_modified() { " •" } else { "" };
         window.set_window_title(&format!(
             "{}{modified} - OneDocs",
@@ -1344,6 +1349,7 @@ impl Render for PdfView {
             };
         }
 
+        let touching = crate::touch::active();
         let file_actions = vec![
             tool!(
                 "open",
@@ -1370,6 +1376,11 @@ impl Render for PdfView {
                 this.print(&Print, window, cx)
             ),
         ];
+        // 글상자 같은 글을 넣을 때 쓰는 터치 키보드.
+        let file_actions: Vec<_> = file_actions
+            .into_iter()
+            .chain(touching.then(ui::keyboard_button))
+            .collect();
         let toolbar = ui::toolbar()
             .child(
                 ui::toggle("organize", "페이지 편집", self.organizing)
@@ -1515,6 +1526,10 @@ impl Render for PdfView {
             };
             toolbar
                 .child(ui::status(self.status.clone()))
+                // 키보드가 없으면 Ctrl+C를 못 누르므로, 고른 글이 있으면 복사 단추를 둔다.
+                .when(touching && self.has_selection(), |bar| {
+                    bar.child(tool!("copy", "복사", this, _w, cx, this.copy_selection(cx)))
+                })
                 .child(tool!(
                     "zoom-out",
                     "−",
@@ -1673,6 +1688,10 @@ impl Render for PdfView {
                     .track_scroll(&self.scroll)
                     // 스크롤하면 쪽 번호를 갱신한다.
                     .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+                    // 두 손가락(또는 터치패드)으로 모으거나 벌려 확대·축소한다.
+                    .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
+                        this.set_zoom(this.zoom * (1. + event.delta), cx)
+                    }))
                     .child(
                         div()
                             .flex_none()
@@ -1691,6 +1710,7 @@ impl Render for PdfView {
                                     |_, _, _| (),
                                     move |bounds, _, window, cx| {
                                         zoom_with_wheel(&entity, window);
+                                        select_with_long_press(&entity, window);
                                         entity.update(cx, |view, cx| view.paint(bounds, window, cx))
                                     },
                                 )
@@ -1702,6 +1722,35 @@ impl Render for PdfView {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
     }
+}
+
+/// 길게 누르면 그 자리의 낱말을 고르고, 누른 채 끌면 선택을 넓힌다.
+fn select_with_long_press(entity: &gpui::Entity<PdfView>, window: &mut Window) {
+    let entity = entity.clone();
+    let area = window.content_mask().bounds;
+    window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble {
+            return;
+        }
+        match event.phase {
+            TouchPhase::Started if area.contains(&event.start_position) => {
+                let claimed = entity.update(cx, |view, cx| {
+                    view.touch_select(event.start_position, window, cx)
+                });
+                // 가져가야 이어지는 끌기가 스크롤이 되지 않는다.
+                if claimed {
+                    window.prevent_default();
+                }
+            }
+            TouchPhase::Moved => {
+                entity.update(cx, |view, cx| view.touch_extend(event.position, cx));
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                entity.update(cx, |view, _| view.touch_selecting = false);
+            }
+            TouchPhase::Started => {}
+        }
+    });
 }
 
 /// Ctrl+휠은 스크롤 대신 확대와 축소를 한다.

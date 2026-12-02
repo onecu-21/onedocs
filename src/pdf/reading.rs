@@ -100,6 +100,43 @@ impl PdfView {
         true
     }
 
+    /// 고른 글자가 있는지.
+    pub(super) fn has_selection(&self) -> bool {
+        self.ordered().is_some()
+    }
+
+    /// 길게 누른 자리의 낱말을 고른다. 글자가 없는 곳이면 거짓.
+    pub(super) fn touch_select(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // 읽기 모드에서만 글을 고른다. 편집, 주석 모드는 각자의 터치 동작을 쓴다.
+        if self.organizing || self.annotating {
+            return false;
+        }
+        let press = MouseDownEvent {
+            button: gpui::MouseButton::Left,
+            position,
+            modifiers: gpui::Modifiers::default(),
+            // 두 번 누른 것으로 보아 낱말을 고른다.
+            click_count: 2,
+            first_mouse: false,
+        };
+        window.focus(&self.focus_handle, cx);
+        self.reading.pressed = None;
+        self.touch_selecting = self.begin_selection(&press, cx);
+        self.touch_selecting
+    }
+
+    /// 길게 누른 채 끌면 선택을 넓힌다.
+    pub(super) fn touch_extend(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.touch_selecting {
+            self.extend_selection(position, cx);
+        }
+    }
+
     /// 끌어서 선택을 넓힌다.
     pub(super) fn extend_selection(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         if let Some((index, at)) = self.spot(position)

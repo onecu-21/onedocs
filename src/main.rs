@@ -11,6 +11,7 @@ mod layout;
 mod model;
 mod pdf;
 mod print;
+mod touch;
 mod ui;
 
 use std::path::{Path, PathBuf};
