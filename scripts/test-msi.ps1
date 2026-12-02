@@ -83,3 +83,14 @@ foreach ($extension in '.docx', '.pdf', '.hwp', '.hwpx') {
     Assert ($left -notlike 'onedocs.*') "제거 후 기본 연결 $extension 없음 ($left)"
 }
 Assert (@(Get-Installed).Count -eq 0) '제거 후 설치 목록에 없음'
+
+# 설치 화면에서 "기본 앱으로 사용"을 끈 것과 같다(SET_DEFAULT="").
+# 기본 앱 목록에는 등록하지만 확장자의 기본 연결은 건드리지 않는다.
+Invoke-Installer @('/i', "`"$msiPath`"", 'SET_DEFAULT=""') $log
+Assert ((Get-ItemProperty 'HKCU:\Software\RegisteredApplications').onedocs -eq 'Software\onedocs\Capabilities') '끈 경우에도 기본 앱 목록에 등록'
+foreach ($extension in '.docx', '.pdf', '.hwp', '.hwpx') {
+    $left = Get-Default $extension
+    Assert ($left -notlike 'onedocs.*') "끈 경우 기본 연결 $extension 그대로 ($left)"
+}
+Invoke-Installer @('/x', "`"$msiPath`"") $log
+Assert (@(Get-Installed).Count -eq 0) '끈 경우도 제거 후 설치 목록에 없음'

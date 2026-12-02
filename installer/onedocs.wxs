@@ -6,7 +6,7 @@
   - 이미 설치되어 있으면 같은 UpgradeCode로 덮어 설치(업데이트)한다. 실행 중이면 먼저 닫는다.
   - Windows 10/11은 프로그램이 기본 앱을 직접 정하는 것을 막는다. 그래서
     (1) "기본 앱" 설정 목록에 나타나도록 등록하고,
-    (2) 아직 아무도 차지하지 않은 확장자는 onedocs를 기본으로 하고,
+    (2) 설치 화면에서 고르면(기본값), 아직 아무도 차지하지 않은 확장자는 onedocs를 기본으로 하고,
     (3) 처음 설치한 뒤 기본 앱 설정 화면을 열어 준다.
     사용자가 이미 고른 기본 앱이 있으면 Windows가 그 선택을 우선한다.
 -->
@@ -31,6 +31,65 @@
     <!-- 실행 중이면 닫아서 파일을 바꿀 수 있게 한다. 저장하지 않은 내용이 있으면 앱이 먼저 묻는다. -->
     <util:CloseApplication Id="CloseOnedocs" Target="onedocs.exe" CloseMessage="yes"
                            RebootPrompt="no" />
+
+    <!-- 기본 앱으로 정할지. 설치 화면의 체크박스로 고르며, 조용한 설치에서는
+         명령줄에서 SET_DEFAULT="" 로 끌 수 있다. -->
+    <Property Id="SET_DEFAULT" Value="1" Secure="yes" />
+
+    <!-- 설치 화면: 기본 앱 체크박스가 있는 첫 화면, 진행, 완료.
+         진행·완료·오류 화면은 WixToolset.UI 확장의 것을 쓴다. -->
+    <UI Id="OnedocsUI">
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Malgun Gothic" Size="9" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Malgun Gothic" Size="12" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Malgun Gothic" Size="9" Bold="yes" />
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="PrepareDlg" />
+      <DialogRef Id="ProgressDlg" />
+      <DialogRef Id="ResumeDlg" />
+      <DialogRef Id="UserExit" />
+      <DialogRef Id="CancelDlg" />
+
+      <Dialog Id="OptionsDlg" Width="370" Height="270" Title="onedocs 설치">
+        <Control Id="Title" Type="Text" X="20" Y="20" Width="330" Height="30" Transparent="yes"
+                 NoPrefix="yes" Text="{\WixUI_Font_Bigger}onedocs 설치" />
+        <Control Id="Description" Type="Text" X="20" Y="60" Width="330" Height="50" Transparent="yes"
+                 NoPrefix="yes"
+                 Text="docx, PDF, 한글(hwp, hwpx) 문서를 보고 고치는 프로그램을 설치합니다. 이미 설치되어 있으면 새 버전으로 업데이트합니다." />
+        <Control Id="DefaultCheck" Type="CheckBox" X="20" Y="120" Width="330" Height="17"
+                 Property="SET_DEFAULT" CheckBoxValue="1"
+                 Text="onedocs를 기본 앱으로 사용 (docx, pdf, hwp, hwpx)" />
+        <Control Id="DefaultNote" Type="Text" X="37" Y="140" Width="313" Height="50" Transparent="yes"
+                 NoPrefix="yes"
+                 Text="다른 프로그램이 정해 두지 않은 확장자는 onedocs로 열리고, 설치가 끝나면 Windows 기본 앱 설정을 열어 드립니다. 이미 다른 기본 앱을 고르셨다면 그 설정 화면에서 바꿀 수 있습니다." />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Install" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes"
+                 Text="설치">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes"
+                 Text="취소">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <InstallUISequence>
+        <Show Dialog="OptionsDlg" Before="ProgressDlg" Condition="NOT Installed" />
+      </InstallUISequence>
+
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" />
+      <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="MaintenanceWelcomeDlg" />
+      <Property Id="ARPNOMODIFY" Value="1" />
+    </UI>
+    <UIRef Id="WixUI_Common" />
 
     <!-- 확장자의 기본 연결이 지금 무엇인지. 비어 있거나 우리 것일 때만 우리가 차지한다. -->
     <Property Id="DEFAULT_DOCX">
@@ -138,22 +197,22 @@
 
     <!-- 아직 다른 프로그램이 차지하지 않은 확장자(또는 이미 우리 것인 확장자)는 기본으로 한다. -->
     <Component Id="DefaultDocx" Directory="INSTALLFOLDER" Guid="8F3A8167-EEBA-4956-89A7-4C81430B4590"
-               Condition="NOT DEFAULT_DOCX OR DEFAULT_DOCX = &quot;onedocs.docx&quot;">
+               Condition="SET_DEFAULT AND (NOT DEFAULT_DOCX OR DEFAULT_DOCX = &quot;onedocs.docx&quot;)">
       <RegistryValue Root="HKCU" Key="Software\Classes\.docx" Type="string"
                      Value="onedocs.docx" KeyPath="yes" />
     </Component>
     <Component Id="DefaultPdf" Directory="INSTALLFOLDER" Guid="44D7C1F6-BB10-4748-805B-E7D2FF922377"
-               Condition="NOT DEFAULT_PDF OR DEFAULT_PDF = &quot;onedocs.pdf&quot;">
+               Condition="SET_DEFAULT AND (NOT DEFAULT_PDF OR DEFAULT_PDF = &quot;onedocs.pdf&quot;)">
       <RegistryValue Root="HKCU" Key="Software\Classes\.pdf" Type="string"
                      Value="onedocs.pdf" KeyPath="yes" />
     </Component>
     <Component Id="DefaultHwp" Directory="INSTALLFOLDER" Guid="48B1AAF6-E498-4CC2-A1D3-4A78BA75655E"
-               Condition="NOT DEFAULT_HWP OR DEFAULT_HWP = &quot;onedocs.hwp&quot;">
+               Condition="SET_DEFAULT AND (NOT DEFAULT_HWP OR DEFAULT_HWP = &quot;onedocs.hwp&quot;)">
       <RegistryValue Root="HKCU" Key="Software\Classes\.hwp" Type="string"
                      Value="onedocs.hwp" KeyPath="yes" />
     </Component>
     <Component Id="DefaultHwpx" Directory="INSTALLFOLDER" Guid="B78F313A-FBC6-4E1D-91F7-DD3E01036BE8"
-               Condition="NOT DEFAULT_HWPX OR DEFAULT_HWPX = &quot;onedocs.hwp&quot;">
+               Condition="SET_DEFAULT AND (NOT DEFAULT_HWPX OR DEFAULT_HWPX = &quot;onedocs.hwp&quot;)">
       <RegistryValue Root="HKCU" Key="Software\Classes\.hwpx" Type="string"
                      Value="onedocs.hwp" KeyPath="yes" />
     </Component>
@@ -163,7 +222,7 @@
                   ExeCommand="explorer.exe &quot;ms-settings:defaultapps?registeredAppUser=onedocs&quot;" />
     <InstallExecuteSequence>
       <Custom Action="OpenDefaultApps" After="InstallFinalize"
-              Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND UILevel &gt;= 3" />
+              Condition="SET_DEFAULT AND NOT Installed AND NOT WIX_UPGRADE_DETECTED AND UILevel &gt;= 3" />
     </InstallExecuteSequence>
   </Package>
 </Wix>
