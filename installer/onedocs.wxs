@@ -1,16 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   onedocs 설치 파일. 현재 사용자에게만 설치하므로 관리자 권한이 필요 없다.
-  빌드: scripts/build-msi.ps1
+  빌드: scripts/build-msi.ps1 (WixToolset.Util.wixext 필요)
+
+  - 이미 설치되어 있으면 같은 UpgradeCode로 덮어 설치(업데이트)한다. 실행 중이면 먼저 닫는다.
+  - Windows 10/11은 프로그램이 기본 앱을 직접 정하는 것을 막는다. 그래서
+    (1) "기본 앱" 설정 목록에 나타나도록 등록하고,
+    (2) 아직 아무도 차지하지 않은 확장자는 onedocs를 기본으로 하고,
+    (3) 처음 설치한 뒤 기본 앱 설정 화면을 열어 준다.
+    사용자가 이미 고른 기본 앱이 있으면 Windows가 그 선택을 우선한다.
 -->
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package
       Name="onedocs"
       Manufacturer="onedocs"
       Version="$(Version)"
       UpgradeCode="8F3B6C1E-52D4-4A77-9C0B-1D9E64A2F5B8"
       Scope="perUser">
-    <!-- 같은 날 다시 만든 Nightly도 덮어 설치한다. -->
+    <!-- 같은 날 다시 만든 Nightly도 덮어 설치한다. 옛 버전을 지운 뒤 새 버전을 깐다. -->
     <MajorUpgrade
         AllowSameVersionUpgrades="yes"
         DowngradeErrorMessage="A newer version of onedocs is already installed." />
@@ -19,6 +27,24 @@
     <Icon Id="AppIcon.ico" SourceFile="$(Root)\assets\onedocs.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/onecu-21/onedocs" />
+
+    <!-- 실행 중이면 닫아서 파일을 바꿀 수 있게 한다. 저장하지 않은 내용이 있으면 앱이 먼저 묻는다. -->
+    <util:CloseApplication Id="CloseOnedocs" Target="onedocs.exe" CloseMessage="yes"
+                           RebootPrompt="no" />
+
+    <!-- 확장자의 기본 연결이 지금 무엇인지. 비어 있거나 우리 것일 때만 우리가 차지한다. -->
+    <Property Id="DEFAULT_DOCX">
+      <RegistrySearch Id="SearchDocx" Root="HKCU" Key="Software\Classes\.docx" Type="raw" />
+    </Property>
+    <Property Id="DEFAULT_PDF">
+      <RegistrySearch Id="SearchPdf" Root="HKCU" Key="Software\Classes\.pdf" Type="raw" />
+    </Property>
+    <Property Id="DEFAULT_HWP">
+      <RegistrySearch Id="SearchHwp" Root="HKCU" Key="Software\Classes\.hwp" Type="raw" />
+    </Property>
+    <Property Id="DEFAULT_HWPX">
+      <RegistrySearch Id="SearchHwpx" Root="HKCU" Key="Software\Classes\.hwpx" Type="raw" />
+    </Property>
 
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="ProgramsFolder" Name="Programs">
@@ -32,6 +58,11 @@
       <ComponentGroupRef Id="Application" />
       <ComponentRef Id="Shortcuts" />
       <ComponentRef Id="OpenWith" />
+      <ComponentRef Id="Capabilities" />
+      <ComponentRef Id="DefaultDocx" />
+      <ComponentRef Id="DefaultPdf" />
+      <ComponentRef Id="DefaultHwp" />
+      <ComponentRef Id="DefaultHwpx" />
     </Feature>
 
     <ComponentGroup Id="Application" Directory="INSTALLFOLDER">
@@ -57,7 +88,7 @@
                 Target="[INSTALLFOLDER]onedocs.exe" WorkingDirectory="INSTALLFOLDER" />
     </Component>
 
-    <!-- "연결 프로그램" 목록에만 더한다. 기본 앱은 바꾸지 않는다. -->
+    <!-- 파일 형식별 연결 정보와 "연결 프로그램" 목록. -->
     <Component Id="OpenWith" Directory="INSTALLFOLDER" Guid="E7A2C49B-6D15-4B8C-91F7-0A3E5C8D24B6">
       <RegistryValue Root="HKCU" Key="Software\onedocs" Name="OpenWith"
                      Type="integer" Value="1" KeyPath="yes" />
@@ -80,14 +111,59 @@
         <RegistryValue Key="shell\open\command" Type="string"
                        Value="&quot;[INSTALLFOLDER]onedocs.exe&quot; &quot;%1&quot;" />
       </RegistryKey>
-      <RegistryValue Root="HKCU" Key="Software\Classes\.hwp\OpenWithProgids"
-                     Name="onedocs.hwp" Type="string" Value="" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\.hwpx\OpenWithProgids"
-                     Name="onedocs.hwp" Type="string" Value="" />
       <RegistryValue Root="HKCU" Key="Software\Classes\.docx\OpenWithProgids"
                      Name="onedocs.docx" Type="string" Value="" />
       <RegistryValue Root="HKCU" Key="Software\Classes\.pdf\OpenWithProgids"
                      Name="onedocs.pdf" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.hwp\OpenWithProgids"
+                     Name="onedocs.hwp" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.hwpx\OpenWithProgids"
+                     Name="onedocs.hwp" Type="string" Value="" />
     </Component>
+
+    <!-- Windows 설정의 "기본 앱" 목록에 onedocs가 나타나게 한다. -->
+    <Component Id="Capabilities" Directory="INSTALLFOLDER" Guid="038EB86F-108C-4EA3-AE0E-EB89293D3765">
+      <RegistryKey Root="HKCU" Key="Software\onedocs\Capabilities" ForceDeleteOnUninstall="yes">
+        <RegistryValue Name="ApplicationName" Type="string" Value="onedocs" KeyPath="yes" />
+        <RegistryValue Name="ApplicationDescription" Type="string"
+                       Value="View and edit docx, PDF and HWP documents" />
+        <RegistryValue Key="FileAssociations" Name=".docx" Type="string" Value="onedocs.docx" />
+        <RegistryValue Key="FileAssociations" Name=".pdf" Type="string" Value="onedocs.pdf" />
+        <RegistryValue Key="FileAssociations" Name=".hwp" Type="string" Value="onedocs.hwp" />
+        <RegistryValue Key="FileAssociations" Name=".hwpx" Type="string" Value="onedocs.hwp" />
+      </RegistryKey>
+      <RegistryValue Root="HKCU" Key="Software\RegisteredApplications" Name="onedocs"
+                     Type="string" Value="Software\onedocs\Capabilities" />
+    </Component>
+
+    <!-- 아직 다른 프로그램이 차지하지 않은 확장자(또는 이미 우리 것인 확장자)는 기본으로 한다. -->
+    <Component Id="DefaultDocx" Directory="INSTALLFOLDER" Guid="8F3A8167-EEBA-4956-89A7-4C81430B4590"
+               Condition="NOT DEFAULT_DOCX OR DEFAULT_DOCX = &quot;onedocs.docx&quot;">
+      <RegistryValue Root="HKCU" Key="Software\Classes\.docx" Type="string"
+                     Value="onedocs.docx" KeyPath="yes" />
+    </Component>
+    <Component Id="DefaultPdf" Directory="INSTALLFOLDER" Guid="44D7C1F6-BB10-4748-805B-E7D2FF922377"
+               Condition="NOT DEFAULT_PDF OR DEFAULT_PDF = &quot;onedocs.pdf&quot;">
+      <RegistryValue Root="HKCU" Key="Software\Classes\.pdf" Type="string"
+                     Value="onedocs.pdf" KeyPath="yes" />
+    </Component>
+    <Component Id="DefaultHwp" Directory="INSTALLFOLDER" Guid="48B1AAF6-E498-4CC2-A1D3-4A78BA75655E"
+               Condition="NOT DEFAULT_HWP OR DEFAULT_HWP = &quot;onedocs.hwp&quot;">
+      <RegistryValue Root="HKCU" Key="Software\Classes\.hwp" Type="string"
+                     Value="onedocs.hwp" KeyPath="yes" />
+    </Component>
+    <Component Id="DefaultHwpx" Directory="INSTALLFOLDER" Guid="B78F313A-FBC6-4E1D-91F7-DD3E01036BE8"
+               Condition="NOT DEFAULT_HWPX OR DEFAULT_HWPX = &quot;onedocs.hwp&quot;">
+      <RegistryValue Root="HKCU" Key="Software\Classes\.hwpx" Type="string"
+                     Value="onedocs.hwp" KeyPath="yes" />
+    </Component>
+
+    <!-- 처음 설치한 뒤(업데이트는 제외) 화면이 있을 때만 기본 앱 설정을 열어 준다. -->
+    <CustomAction Id="OpenDefaultApps" Directory="WindowsFolder" Return="asyncNoWait"
+                  ExeCommand="explorer.exe &quot;ms-settings:defaultapps?registeredAppUser=onedocs&quot;" />
+    <InstallExecuteSequence>
+      <Custom Action="OpenDefaultApps" After="InstallFinalize"
+              Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND UILevel &gt;= 3" />
+    </InstallExecuteSequence>
   </Package>
 </Wix>

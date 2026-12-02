@@ -81,10 +81,14 @@ jobs:
           $days = [int]([DateTime]::UtcNow.Date - [DateTime]'2026-01-01').TotalDays
           $base = (Select-String -Path Cargo.toml -Pattern '^version = "(\d+\.\d+)\.\d+"').Matches[0].Groups[1].Value
           ./scripts/build-msi.ps1 -Stage dist/onedocs -Version "$base.$days" -Out out/onedocs-nightly-windows-x64.msi -Wix ./wix-tool/wix.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # 업데이트 시험용으로 하루 낮은 버전도 만든다. 배포하지 않는다.
+          New-Item -ItemType Directory -Force old | Out-Null
+          ./scripts/build-msi.ps1 -Stage dist/onedocs -Version "$base.$($days - 1)" -Out old/onedocs-old.msi -Wix ./wix-tool/wix.exe
 
-      - name: 설치와 제거 시험
+      - name: 설치, 업데이트, 제거 시험
         if: steps.check.outputs.changed == 'true'
-        run: ./scripts/test-msi.ps1 -Msi out/onedocs-nightly-windows-x64.msi
+        run: ./scripts/test-msi.ps1 -Msi out/onedocs-nightly-windows-x64.msi -OldMsi old/onedocs-old.msi
 
       - name: 배포
         if: steps.check.outputs.changed == 'true'

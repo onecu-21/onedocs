@@ -36,7 +36,7 @@ impl PdfView {
         Some((index, self.view_point(index, position)?))
     }
 
-    fn glyphs(&self, index: usize) -> &[text::Glyph] {
+    pub(super) fn glyphs(&self, index: usize) -> &[text::Glyph] {
         self.pages
             .list
             .get(index)
@@ -55,12 +55,22 @@ impl PdfView {
     pub(super) fn reading_down(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
         let link = self.link_at(event.position);
         self.reading.pressed = link.map(|target| (target, event.position));
+        self.begin_selection(event, cx);
+    }
+
+    /// 글자 선택을 시작한다 (두 번 누르면 낱말, 세 번이면 쪽). 글자가 없는 곳이면 거짓.
+    pub(super) fn begin_selection(
+        &mut self,
+        event: &MouseDownEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let spot = self.spot(event.position);
         let caret =
             spot.and_then(|(index, at)| Some((index, text::caret_at(self.glyphs(index), at)?)));
         let Some(caret) = caret else {
             self.reading.selection = None;
-            return cx.notify();
+            cx.notify();
+            return false;
         };
         if event.click_count >= 2 {
             // 두 번 누르면 낱말, 세 번 누르면 쪽 전체를 고른다.
@@ -87,6 +97,46 @@ impl PdfView {
             self.reading.selecting = true;
         }
         cx.notify();
+        true
+    }
+
+    /// 끌어서 선택을 넓힌다.
+    pub(super) fn extend_selection(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if let Some((index, at)) = self.spot(position)
+            && let Some(offset) = text::caret_at(self.glyphs(index), at)
+            && let Some((_, head)) = &mut self.reading.selection
+            && *head != (index, offset)
+        {
+            *head = (index, offset);
+            cx.notify();
+        }
+    }
+
+    /// 선택을 풀고 끌기를 끝낸다.
+    pub(super) fn clear_selection(&mut self) {
+        self.reading.selection = None;
+        self.reading.selecting = false;
+        self.reading.pressed = None;
+    }
+
+    /// 글자를 끌어 선택하는 중인지.
+    pub(super) fn is_selecting(&self) -> bool {
+        self.reading.selecting
+    }
+
+    /// 선택한 글자를 줄마다 하나씩 덮는 영역들: (목록에서의 쪽 위치, 영역).
+    pub(super) fn selected_bands(&self) -> Vec<(usize, Area)> {
+        let Some(((first, _), (last, _))) = self.ordered() else {
+            return Vec::new();
+        };
+        (first..=last)
+            .filter_map(|index| Some((index, self.selected_on(index)?)))
+            .flat_map(|(index, range)| {
+                bands(&self.glyphs(index)[range])
+                    .into_iter()
+                    .map(move |band| (index, band))
+            })
+            .collect()
     }
 
     pub(super) fn reading_move(
@@ -103,14 +153,7 @@ impl PdfView {
                 }
                 self.reading.pressed = None;
             }
-            if let Some((index, at)) = self.spot(position)
-                && let Some(offset) = text::caret_at(self.glyphs(index), at)
-                && let Some((_, head)) = &mut self.reading.selection
-                && *head != (index, offset)
-            {
-                *head = (index, offset);
-                cx.notify();
-            }
+            self.extend_selection(position, cx);
             return;
         }
         // 커서 모양과 링크 주소 안내를 갱신한다.
@@ -229,27 +272,53 @@ impl PdfView {
         let Some(range) = self.selected_on(index) else {
             return;
         };
-        let glyphs = self.glyphs(index);
-        // 같은 줄의 이웃한 글자는 하나의 띠로 합친다.
-        let mut bands: Vec<Area> = Vec::new();
-        for glyph in &glyphs[range] {
-            let [x, y, w, h] = glyph.area;
-            match bands.last_mut() {
-                Some(band)
-                    if (band[1] - y).abs() < 1.
-                        && x >= band[0] - 1.
-                        && x - (band[0] + band[2]) < h =>
-                {
-                    band[2] = (x + w - band[0]).max(band[2]);
-                    band[3] = band[3].max(h);
-                }
-                _ => bands.push(glyph.area),
-            }
-        }
-        for band in bands {
+        for band in bands(&self.glyphs(index)[range]) {
             let mut bounds = self.screen_area(index, area, band);
             bounds.size.width = bounds.size.width.max(px(1.));
             window.paint_quad(fill(bounds, rgba(0x3b82f650)));
         }
+    }
+}
+
+/// 같은 줄의 이웃한 글자는 하나의 띠로 합친다.
+fn bands(glyphs: &[text::Glyph]) -> Vec<Area> {
+    let mut bands: Vec<Area> = Vec::new();
+    for glyph in glyphs {
+        let [x, y, w, h] = glyph.area;
+        match bands.last_mut() {
+            Some(band)
+                if (band[1] - y).abs() < 1. && x >= band[0] - 1. && x - (band[0] + band[2]) < h =>
+            {
+                band[2] = (x + w - band[0]).max(band[2]);
+                band[3] = band[3].max(h);
+            }
+            _ => bands.push(glyph.area),
+        }
+    }
+    bands
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn glyph(x: f32, y: f32) -> text::Glyph {
+        text::Glyph {
+            text: "가".into(),
+            area: [x, y, 10., 12.],
+        }
+    }
+
+    #[test]
+    fn merges_glyphs_into_one_band_per_line() {
+        let glyphs = [
+            glyph(10., 20.),
+            glyph(20., 20.),
+            glyph(30., 20.),
+            glyph(10., 40.),
+            glyph(20., 40.),
+        ];
+        assert_eq!(bands(&glyphs), [[10., 20., 30., 12.], [10., 40., 20., 12.]]);
+        assert!(bands(&[]).is_empty());
     }
 }

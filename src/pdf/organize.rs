@@ -91,6 +91,19 @@ impl Pages {
         self.next_id
     }
 
+    /// 주석 여러 개를 한 번에 더한다. 실행 취소도 한 번에 된다.
+    pub fn add_marks(&mut self, marks: Vec<Mark>) {
+        if marks.is_empty() {
+            return;
+        }
+        self.remember();
+        for mut mark in marks {
+            self.next_id += 1;
+            mark.id = self.next_id;
+            self.marks.push(mark);
+        }
+    }
+
     /// 같은 번호의 주석을 바꾼다. 달라지지 않으면 아무것도 하지 않는다.
     pub fn replace_mark(&mut self, mark: Mark) {
         if let Some(index) = self.marks.iter().position(|m| m.id == mark.id)
@@ -307,6 +320,28 @@ mod tests {
         );
         assert_eq!(p.selected, BTreeSet::from([1]));
         assert_eq!(p.list.len(), 3);
+    }
+
+    #[test]
+    fn several_marks_are_added_and_undone_together() {
+        use crate::pdf::annot::Kind;
+        let mut p = pages(1);
+        let line = |y: f32| Mark {
+            id: 0,
+            source: 0,
+            page: 0,
+            kind: Kind::Highlight([0., y, 10., 12.]),
+        };
+        p.add_marks(Vec::new());
+        assert!(!p.is_modified());
+        p.add_marks(vec![line(0.), line(20.), line(40.)]);
+        let ids: Vec<u64> = p.marks.iter().map(|m| m.id).collect();
+        assert_eq!(ids.len(), 3);
+        assert!(ids[0] != ids[1] && ids[1] != ids[2]);
+        p.undo();
+        assert!(p.marks.is_empty());
+        p.redo();
+        assert_eq!(p.marks.len(), 3);
     }
 
     #[test]

@@ -57,7 +57,7 @@ A document editor and PDF tool for Windows, built with Rust and GPUI. The interf
 
 | 파일 | 용도 |
 |---|---|
-| `onedocs-nightly-windows-x64.msi` | 설치. 현재 사용자에게만 설치하며 관리자 권한이 필요 없습니다. 시작 메뉴·바탕화면 바로가기를 만들고 `.docx`, `.pdf`, `.hwp`, `.hwpx`의 "연결 프로그램"에 추가합니다(기본 앱은 바꾸지 않습니다). |
+| `onedocs-nightly-windows-x64.msi` | 설치. 현재 사용자에게만 설치하며 관리자 권한이 필요 없습니다. 시작 메뉴·바탕화면 바로가기를 만들고 `.docx`, `.pdf`, `.hwp`, `.hwpx`를 "기본 앱" 목록에 등록합니다. 다른 프로그램이 차지하지 않은 확장자는 onedocs가 기본이 되며, 이미 기본 앱을 고르셨다면 Windows 설정에서 바꿔야 합니다(처음 설치하면 그 화면을 열어 줍니다). 이미 설치되어 있으면 실행 중인 앱을 닫고 새 버전으로 업데이트합니다. |
 | `onedocs-nightly-windows-x64.exe` | 설치 없이 바로 실행 |
 | `onedocs-nightly-windows-x64.zip` | 실행 파일과 라이선스 묶음 |
 

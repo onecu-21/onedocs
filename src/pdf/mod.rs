@@ -1202,6 +1202,9 @@ impl PdfView {
             }
             if self.annotating {
                 self.paint_annotation(index, area, window);
+                if self.annotation.tool == Tool::Highlight {
+                    self.paint_selection(index, area, window);
+                }
             } else if !self.organizing {
                 self.paint_selection(index, area, window);
             }

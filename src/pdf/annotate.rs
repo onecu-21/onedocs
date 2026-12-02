@@ -190,11 +190,12 @@ impl PdfView {
         self.annotation.signature = None;
         self.annotation.draft = None;
         self.annotation.picking = None;
+        self.clear_selection();
         if tool != Tool::Select {
             self.annotation.selected = None;
         }
         self.status = match tool {
-            Tool::Highlight => Some("칠할 부분을 끌어서 지정하세요".into()),
+            Tool::Highlight => Some("칠할 글자를 끌어서 선택하세요 (낱말은 두 번 클릭)".into()),
             Tool::Note => Some("메모를 붙일 곳을 클릭하세요".into()),
             Tool::Text => Some("글상자를 놓을 곳을 클릭하세요".into()),
             Tool::Sign => Some("쪽 위에 마우스로 서명하세요".into()),
@@ -259,11 +260,17 @@ impl PdfView {
                 }
             }
             Tool::Highlight => {
-                self.annotation.draft = Some(Draft::Highlight {
-                    page: index,
-                    from: at,
-                    to: at,
-                });
+                self.clear_selection();
+                // 글을 끌어 고른다. 글자가 없는 쪽(스캔본)은 영역을 끌어 지정한다.
+                if self.glyphs(index).is_empty() {
+                    self.annotation.draft = Some(Draft::Highlight {
+                        page: index,
+                        from: at,
+                        to: at,
+                    });
+                } else {
+                    self.begin_selection(event, cx);
+                }
             }
             Tool::Sign => {
                 self.annotation.draft = Some(Draft::Stroke {
@@ -298,6 +305,9 @@ impl PdfView {
     }
 
     pub(super) fn annotate_move(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.annotation.tool == Tool::Highlight && self.is_selecting() {
+            return self.extend_selection(position, cx);
+        }
         let Some(index) = self.annotation.draft.as_ref().map(|d| match d {
             Draft::Highlight { page, .. }
             | Draft::Stroke { page, .. }
@@ -323,7 +333,30 @@ impl PdfView {
         cx.notify();
     }
 
+    /// 고른 글자를 형광펜으로 칠한다. 줄마다 하나씩 만들어 한 번에 되돌릴 수 있다.
+    fn highlight_selection(&mut self, cx: &mut Context<Self>) {
+        let marks: Vec<Mark> = self
+            .selected_bands()
+            .into_iter()
+            .filter_map(|(index, area)| {
+                let page = self.pages.list.get(index)?;
+                Some(Mark {
+                    id: 0,
+                    source: page.source,
+                    page: page.page,
+                    kind: Kind::Highlight(area),
+                })
+            })
+            .collect();
+        self.clear_selection();
+        self.pages.add_marks(marks);
+        cx.notify();
+    }
+
     pub(super) fn annotate_up(&mut self, cx: &mut Context<Self>) {
+        if self.annotation.tool == Tool::Highlight && self.annotation.draft.is_none() {
+            return self.highlight_selection(cx);
+        }
         let Some(draft) = self.annotation.draft.take() else {
             return;
         };
