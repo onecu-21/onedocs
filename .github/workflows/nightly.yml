@@ -49,6 +49,9 @@ jobs:
     if: needs.check.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      # 위의 crt-static은 Windows용이다. Android에서는 공유 라이브러리(.so)를 못 만들게 한다.
+      RUSTFLAGS: ""
     defaults:
       run:
         shell: bash
