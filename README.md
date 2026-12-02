@@ -69,7 +69,7 @@ A document editor and PDF tool for Windows, built with Rust and GPUI. The interf
 | `onedocs-nightly-windows-x64.msi` | 설치. 현재 사용자에게만 설치하며 관리자 권한이 필요 없습니다. 시작 메뉴·바탕화면 바로가기를 만들고 `.docx`, `.pdf`, `.hwp`, `.hwpx`를 "기본 앱" 목록에 등록합니다. 설치 화면의 "기본 앱으로 사용" 체크박스(기본은 켜짐)를 켜 두면 다른 프로그램이 차지하지 않은 확장자는 onedocs가 기본이 되며, 이미 기본 앱을 고르셨다면 Windows 설정에서 바꿔야 합니다(처음 설치하면 그 화면을 열어 줍니다). 이미 설치되어 있으면 실행 중인 앱을 닫고 새 버전으로 업데이트합니다. |
 | `onedocs-nightly-windows-x64.exe` | 설치 없이 바로 실행 |
 | `onedocs-nightly-windows-x64.zip` | 실행 파일과 라이선스 묶음 |
-| `onedocs-nightly-android.apk` | Android 열람 앱(PDF, 한글, docx 보기 전용). 코드는 [onedocs-tauri](https://github.com/onecu-21/onedocs-tauri). 디버그 서명이라 설치할 때 "출처를 알 수 없는 앱" 허용이 필요합니다. |
+| `onedocs-nightly-android.apk` | Android 앱(PDF·한글·docx 보기, PDF 주석과 저장, docx 쓰기). 코드는 [onedocs-tauri](https://github.com/onecu-21/onedocs-tauri). 설치할 때 "출처를 알 수 없는 앱" 허용이 필요합니다. |
 
 코드 서명이 없어 SmartScreen 경고가 나올 수 있고, 스마트 앱 컨트롤이 켜진 PC에서는 차단될 수 있습니다. 외부 라이브러리의 라이선스는 `THIRD-PARTY-LICENSES.txt`에 있습니다.
 

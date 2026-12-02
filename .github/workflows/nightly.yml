@@ -87,15 +87,42 @@ jobs:
           npm ci
           echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
 
+      # 디버그 빌드는 Rust 디버그 정보 때문에 1.5GB가 된다. 최적화한 릴리스로 빌드해 서명한다.
       - name: APK 빌드
         run: |
           npx tauri android init --ci
           npx tauri icon ui/logo.svg
-          npx tauri android build --apk --debug --ci --target aarch64 --target x86_64
-          apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -1)
+          npx tauri android build --apk --ci --target aarch64 --target x86_64
+          apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*release*.apk' | head -1)
           test -n "$apk"
+          ls -l "$apk"
+
+      - name: APK 서명
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          # 저장소 비밀값(ANDROID_KEYSTORE: base64 keystore, ANDROID_KEYSTORE_PASSWORD)이 있으면
+          # 그 키로 서명해 다음 Nightly를 덮어 설치(업데이트)할 수 있게 한다. 없으면 이번만 쓸 키를 만든다.
+          key="$RUNNER_TEMP/nightly.jks"
+          if [ -n "$KEYSTORE" ]; then
+            echo "$KEYSTORE" | base64 -d > "$key"
+            alias=$(keytool -list -keystore "$key" -storepass "$KEYSTORE_PASSWORD" | grep -m1 PrivateKeyEntry | cut -d, -f1)
+          else
+            echo "::warning::서명 키 비밀값이 없어 임시 키로 서명합니다. 새 버전을 설치하려면 이전 앱을 지워야 합니다."
+            export KEYSTORE_PASSWORD=$(openssl rand -hex 16)
+            alias=nightly
+            keytool -genkeypair -keystore "$key" -storetype PKCS12 -alias "$alias" -keyalg RSA -keysize 3072 \
+              -validity 10000 -storepass "$KEYSTORE_PASSWORD" -keypass "$KEYSTORE_PASSWORD" -dname "CN=onedocs nightly"
+          fi
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*release*.apk' | head -1)
+          "$tools/zipalign" -p -f 4 "$apk" "$RUNNER_TEMP/aligned.apk"
           mkdir -p ../android-out
-          cp "$apk" ../android-out/onedocs-nightly-android.apk
+          "$tools/apksigner" sign --ks "$key" --ks-pass env:KEYSTORE_PASSWORD --ks-key-alias "$alias" \
+            --out ../android-out/onedocs-nightly-android.apk "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" verify ../android-out/onedocs-nightly-android.apk
+          rm -f "$key"
           ls -l ../android-out
 
       - uses: actions/upload-artifact@v7
@@ -176,7 +203,7 @@ jobs:
           # APK가 있을 때만 표에 넣고, 다음 밤에 같은 Android 커밋을 다시 빌드하지 않도록 표식을 남긴다.
           $android = ''
           if (Test-Path out/onedocs-nightly-android.apk) {
-            $android = "| ``onedocs-nightly-android.apk`` | Android 열람 앱 (PDF, 한글, docx 보기 전용. 디버그 서명, arm64·x86_64) |`n"
+            $android = "| ``onedocs-nightly-android.apk`` | Android 앱 (PDF·한글·docx 보기, PDF 주석, docx 쓰기. arm64·x86_64) |`n"
             $androidNote = "`nAndroid 앱은 [onedocs-tauri](https://github.com/onecu-21/onedocs-tauri) (onedocs-tauri@$env:TAURI_SHA)에서 빌드했습니다. 설치할 때 출처를 알 수 없는 앱 허용이 필요합니다.`n"
           } else {
             $androidNote = "`nAndroid 앱 빌드가 실패해 이번에는 APK가 없습니다.`n"
