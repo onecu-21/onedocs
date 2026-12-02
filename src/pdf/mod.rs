@@ -22,8 +22,8 @@ use gpui::{
     App, BorderStyle, Bounds, Context, Corners, DispatchPhase, FocusHandle, Focusable, KeyBinding,
     LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions,
     PinchEvent, Pixels, Point, PromptLevel, RenderImage, ScrollEvent, ScrollHandle, SharedString,
-    Task, TextAlign, TextRun, TouchPhase, Window, actions, canvas, div, fill, font, point,
-    prelude::*, px, quad, rgb, size,
+    Task, TextAlign, TextRun, TouchDragEvent, TouchPhase, Window, actions, canvas, div, fill, font,
+    point, prelude::*, px, quad, rgb, size,
 };
 use image::{Frame, RgbaImage, imageops};
 
@@ -1396,15 +1396,61 @@ impl Render for PdfView {
                 ("tool-highlight", "형광펜", Tool::Highlight),
                 ("tool-note", "메모", Tool::Note),
                 ("tool-text", "글상자", Tool::Text),
+                ("tool-pen", "펜", Tool::Pen),
                 ("tool-sign", "서명", Tool::Sign),
             ]
             .map(|(id, label, tool)| {
                 ui::toggle(id, label, self.annotation.tool == tool)
                     .on_click(cx.listener(move |this, _, _, cx| this.set_tool(tool, cx)))
             });
+            // 펜을 고르면 색과 굵기를 보여 준다.
+            let pen = (self.annotation.tool == Tool::Pen).then(|| {
+                let current = self.annotation.pen;
+                let colors = annotate::PEN_COLORS.map(|(color, _)| {
+                    let chosen = current.color == color;
+                    div()
+                        .id(("pen-color", color as usize))
+                        .flex_none()
+                        .size(px(crate::touch::target() - 6.))
+                        .rounded_full()
+                        .cursor_pointer()
+                        .bg(rgb(color))
+                        .border_2()
+                        .border_color(rgb(if chosen { ui::ACCENT } else { ui::SURFACE }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.annotation.pen.color = color;
+                            cx.notify();
+                        }))
+                });
+                let widths = annotate::PEN_WIDTHS.map(|(width, name)| {
+                    ui::toggle(
+                        match name {
+                            "가늘게" => "pen-thin",
+                            "보통" => "pen-normal",
+                            _ => "pen-thick",
+                        },
+                        name,
+                        current.width == width,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.annotation.pen.width = width;
+                        cx.notify();
+                    }))
+                });
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_1()
+                    .child(ui::separator())
+                    .children(colors)
+                    .child(ui::separator())
+                    .children(widths)
+            });
             toolbar
                 .child(ui::separator())
                 .children(tools)
+                .children(pen)
                 .child(tool!(
                     "tool-image",
                     "그림",
@@ -1711,6 +1757,7 @@ impl Render for PdfView {
                                     move |bounds, _, window, cx| {
                                         zoom_with_wheel(&entity, window);
                                         select_with_long_press(&entity, window);
+                                        draw_with_touch(&entity, window);
                                         entity.update(cx, |view, cx| view.paint(bounds, window, cx))
                                     },
                                 )
@@ -1722,6 +1769,49 @@ impl Render for PdfView {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
     }
+}
+
+/// 주석의 펜과 서명은 손가락으로 끌어도 스크롤하지 않고 그린다.
+fn draw_with_touch(entity: &gpui::Entity<PdfView>, window: &mut Window) {
+    let entity = entity.clone();
+    let area = window.content_mask().bounds;
+    window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble {
+            return;
+        }
+        match event.phase {
+            TouchPhase::Started if area.contains(&event.start_position) => {
+                let drawing = entity.read(cx).annotating
+                    && matches!(entity.read(cx).annotation.tool, Tool::Pen | Tool::Sign);
+                if drawing {
+                    // 가져가야 이어지는 끌기가 스크롤이 되지 않는다.
+                    window.prevent_default();
+                    let press = MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: event.start_position,
+                        modifiers: gpui::Modifiers::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    };
+                    entity.update(cx, |view, cx| {
+                        view.annotate_down(&press, window, cx);
+                        view.annotate_move(event.position, cx);
+                    });
+                }
+            }
+            TouchPhase::Moved => entity.update(cx, |view, cx| {
+                if matches!(view.annotation.draft, Some(annotate::Draft::Stroke { .. })) {
+                    view.annotate_move(event.position, cx);
+                }
+            }),
+            TouchPhase::Ended | TouchPhase::Cancelled => entity.update(cx, |view, cx| {
+                if matches!(view.annotation.draft, Some(annotate::Draft::Stroke { .. })) {
+                    view.annotate_up(cx);
+                }
+            }),
+            TouchPhase::Started => {}
+        }
+    });
 }
 
 /// 길게 누르면 그 자리의 낱말을 고르고, 누른 채 끌면 선택을 넓힌다.

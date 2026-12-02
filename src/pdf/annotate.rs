@@ -24,6 +24,33 @@ const IMAGE_WIDTH: f32 = 160.;
 const IMAGE_PIXELS: u32 = 2000;
 const INK_WIDTH: f32 = 1.5;
 
+/// 펜 색: (0xRRGGBB, 이름)
+pub const PEN_COLORS: [(u32, &str); 5] = [
+    (0x202020, "검정"),
+    (0xd32f2f, "빨강"),
+    (0x1d4ed8, "파랑"),
+    (0x15803d, "초록"),
+    (0xf59e0b, "주황"),
+];
+/// 펜 굵기: (포인트, 이름)
+pub const PEN_WIDTHS: [(f32, &str); 3] = [(1., "가늘게"), (2.5, "보통"), (5., "굵게")];
+
+/// 펜으로 그을 획의 모양.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pen {
+    pub color: u32,
+    pub width: f32,
+}
+
+impl Default for Pen {
+    fn default() -> Self {
+        Self {
+            color: PEN_COLORS[0].0,
+            width: PEN_WIDTHS[1].0,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Tool {
     #[default]
@@ -32,6 +59,8 @@ pub enum Tool {
     Note,
     Text,
     Sign,
+    /// 자유롭게 그리기. 획마다 따로 지우고 옮길 수 있다.
+    Pen,
 }
 
 /// 마우스를 누른 채 하는 작업. 좌표는 보기 좌표다.
@@ -82,6 +111,7 @@ pub struct Annotating {
     pub draft: Option<Draft>,
     pub editing: Option<Editing>,
     pub picking: Option<Picking>,
+    pub pen: Pen,
     /// 이어서 그리는 서명.
     signature: Option<u64>,
     fonts: Option<Fonts>,
@@ -199,6 +229,7 @@ impl PdfView {
             Tool::Note => Some("메모를 붙일 곳을 클릭하세요".into()),
             Tool::Text => Some("글상자를 놓을 곳을 클릭하세요".into()),
             Tool::Sign => Some("쪽 위에 마우스로 서명하세요".into()),
+            Tool::Pen => Some("쪽 위에 그리세요. 펜이나 손가락으로도 그릴 수 있습니다".into()),
             Tool::Select => None,
         };
         cx.notify();
@@ -272,7 +303,7 @@ impl PdfView {
                     self.begin_selection(event, cx);
                 }
             }
-            Tool::Sign => {
+            Tool::Sign | Tool::Pen => {
                 self.annotation.draft = Some(Draft::Stroke {
                     page: index,
                     points: vec![at],
@@ -372,6 +403,17 @@ impl PdfView {
                     self.add_to_page(page, Kind::Highlight(area));
                 }
             }
+            // 펜 획은 하나씩 따로 둔다. 잘못 그은 획만 지울 수 있다.
+            Draft::Stroke { page, points } if self.annotation.tool == Tool::Pen => {
+                self.add_to_page(
+                    page,
+                    Kind::Ink {
+                        strokes: vec![points],
+                        width: self.annotation.pen.width,
+                        color: self.annotation.pen.color,
+                    },
+                );
+            }
             Draft::Stroke { page, points } => {
                 let Some(reference) = self.pages.list.get(page).copied() else {
                     return;
@@ -394,6 +436,7 @@ impl PdfView {
                         Kind::Ink {
                             strokes: vec![points],
                             width: INK_WIDTH,
+                            color: annot::SIGNATURE_COLOR,
                         },
                     );
                 }
@@ -759,7 +802,12 @@ impl PdfView {
                 ));
             }
             Some(Draft::Stroke { page: on, points }) if *on == index => {
-                let width = area.size.width * (INK_WIDTH / self.point_size(page).0);
+                let (ink, color) = if self.annotation.tool == Tool::Pen {
+                    (self.annotation.pen.width, self.annotation.pen.color)
+                } else {
+                    (INK_WIDTH, annot::SIGNATURE_COLOR)
+                };
+                let width = area.size.width * (ink / self.point_size(page).0);
                 let mut path = PathBuilder::stroke(width.max(px(1.)));
                 for (i, &p) in points.iter().enumerate() {
                     if i == 0 {
@@ -769,7 +817,7 @@ impl PdfView {
                     }
                 }
                 if let Ok(path) = path.build() {
-                    window.paint_path(path, rgb(0x121759));
+                    window.paint_path(path, rgb(color));
                 }
             }
             _ => {}

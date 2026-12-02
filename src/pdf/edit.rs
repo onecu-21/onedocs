@@ -494,6 +494,8 @@ mod tests {
                     Kind::Ink {
                         strokes: vec![vec![(85., 100.), (115., 100.)]],
                         width: 4.,
+                        // 펜의 파란색. 아래에서 그려진 선이 파란지 본다.
+                        color: 0x1d4ed8,
                     },
                 ),
                 mark(

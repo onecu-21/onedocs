@@ -16,7 +16,8 @@ pub const TEXT_SIZE: f32 = 12.;
 /// 글상자의 줄 간격 배율과 안쪽 여백.
 const LINE: f32 = 1.4;
 const INSET: f32 = 2.;
-const INK_COLOR: &str = "0.07 0.09 0.35";
+/// 서명의 잉크 색.
+pub const SIGNATURE_COLOR: u32 = 0x12175a;
 
 /// 왼쪽 위 (x, y)와 너비, 높이.
 pub type Area = [f32; 4];
@@ -37,6 +38,8 @@ pub enum Kind {
     Ink {
         strokes: Vec<Vec<(f32, f32)>>,
         width: f32,
+        /// 0xRRGGBB
+        color: u32,
     },
     Image {
         area: Area,
@@ -62,7 +65,7 @@ impl Mark {
             | Kind::Note { area, .. }
             | Kind::Text { area, .. }
             | Kind::Image { area, .. } => *area,
-            Kind::Ink { strokes, width } => bounding(strokes, *width),
+            Kind::Ink { strokes, width, .. } => bounding(strokes, *width),
         }
     }
 }
@@ -183,6 +186,11 @@ pub fn text_string(text: &str) -> Object {
     let mut bytes = vec![0xfe, 0xff];
     bytes.extend(text.encode_utf16().flat_map(u16::to_be_bytes));
     Object::String(bytes, StringFormat::Hexadecimal)
+}
+
+/// 0xRRGGBB를 0..1의 (빨강, 초록, 파랑)으로.
+pub fn channels(color: u32) -> [f32; 3] {
+    [16, 8, 0].map(|shift| ((color >> shift) & 0xff) as f32 / 255.)
 }
 
 pub fn reals(values: &[f32]) -> Object {
@@ -318,12 +326,18 @@ pub fn build(
             }
             content + "f\nQ\n"
         }
-        Kind::Ink { strokes, width } => {
+        Kind::Ink {
+            strokes,
+            width,
+            color,
+        } => {
+            let rgb = channels(*color);
             entry.set("Subtype", "Ink");
-            entry.set("C", reals(&[0.07, 0.09, 0.35]));
+            entry.set("C", reals(&rgb));
             entry.set("BS", dictionary! { "W" => Object::Real(*width) });
             let mut lists = Vec::new();
-            let mut content = format!("{INK_COLOR} RG {width} w 1 J 1 j\n");
+            let [r, g, b] = rgb;
+            let mut content = format!("{r} {g} {b} RG {width} w 1 J 1 j\n");
             for stroke in strokes {
                 let points: Vec<(f32, f32)> = stroke.iter().map(|&p| space.user(p)).collect();
                 for (index, (x, y)) in points.iter().enumerate() {
@@ -362,6 +376,14 @@ pub fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn splits_colors_into_channels() {
+        assert_eq!(channels(0xff8000), [1., 128. / 255., 0.]);
+        assert_eq!(channels(0x000000), [0., 0., 0.]);
+        let [r, g, b] = channels(SIGNATURE_COLOR);
+        assert!(r < 0.1 && g < 0.1 && b > 0.3);
+    }
 
     #[test]
     fn view_coordinates_follow_page_rotation() {
