@@ -10,11 +10,10 @@ use lopdf::{Dictionary, Document, Object, ObjectId, Stream, StringFormat, dictio
 
 use super::glyphs::Fonts;
 
-/// 메모 아이콘 한 변.
-pub const NOTE_SIZE: f32 = 18.;
+/// 글상자의 글자 크기.
 pub const TEXT_SIZE: f32 = 12.;
 /// 글상자의 줄 간격 배율과 안쪽 여백.
-const LINE: f32 = 1.4;
+pub const LINE: f32 = 1.4;
 const INSET: f32 = 2.;
 /// 서명의 잉크 색.
 pub const SIGNATURE_COLOR: u32 = 0x12175a;
@@ -25,9 +24,11 @@ pub type Area = [f32; 4];
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     Highlight(Area),
+    /// 메모지. `opacity`는 종이의 불투명도(0.2~1)다. 글은 늘 또렷하게 보인다.
     Note {
         area: Area,
         text: String,
+        opacity: f32,
     },
     /// `turn`은 만들 때 쪽이 돌아가 있던 횟수다. 그 방향에서 바로 보인다.
     Text {
@@ -90,6 +91,55 @@ fn bounding(strokes: &[Vec<(f32, f32)>], margin: f32) -> Area {
         high.0 - low.0 + margin * 2.,
         high.1 - low.1 + margin * 2.,
     ]
+}
+
+/// 메모지의 처음 크기와 줄일 수 있는 가장 작은 크기, 글자 크기, 안쪽 여백 (포인트).
+pub const NOTE_WIDTH: f32 = 150.;
+pub const NOTE_MIN_HEIGHT: f32 = 90.;
+pub const NOTE_SMALLEST: (f32, f32) = (60., 30.);
+pub const NOTE_TEXT: f32 = 11.;
+pub const NOTE_INSET: f32 = 8.;
+/// 메모지 오른쪽 아래의 접힌 귀퉁이.
+pub const NOTE_FOLD: f32 = 12.;
+
+/// 메모지 너비에 맞춰 줄을 나눈다. 빈칸에서 먼저 나누고, 긴 낱말은 글자 단위로 나눈다.
+pub fn note_lines(fonts: &Fonts, text: &str, width: f32) -> Vec<String> {
+    let room = (width - NOTE_INSET * 2.).max(NOTE_TEXT);
+    let fits = |line: &str| fonts.width(line, NOTE_TEXT) <= room;
+    let mut lines = Vec::new();
+    for paragraph in text.split('\n') {
+        let mut line = String::new();
+        for word in paragraph.split_inclusive(' ') {
+            let joined = format!("{line}{word}");
+            if fits(joined.trim_end()) {
+                line = joined;
+                continue;
+            }
+            if !line.is_empty() {
+                lines.push(line.trim_end().to_string());
+                line.clear();
+            }
+            // 한 줄에 들어가지 않는 낱말(띄어쓰기 없는 한글 등)은 글자 단위로 나눈다.
+            for ch in word.chars() {
+                let mut next = line.clone();
+                next.push(ch);
+                if !line.is_empty() && !fits(next.trim_end()) {
+                    lines.push(line.trim_end().to_string());
+                    line = ch.to_string();
+                } else {
+                    line = next;
+                }
+            }
+        }
+        lines.push(line.trim_end().to_string());
+    }
+    lines
+}
+
+/// 너비가 `width`인 메모지에 글이 다 들어가는 높이.
+pub fn note_height(fonts: &Fonts, text: &str, width: f32) -> f32 {
+    let lines = note_lines(fonts, text, width).len() as f32;
+    lines * NOTE_TEXT * LINE + NOTE_INSET * 2. + NOTE_FOLD / 2.
 }
 
 /// 글상자 글자에 맞는 (너비, 높이).
@@ -287,23 +337,57 @@ pub fn build(
                 top - bottom
             )
         }
-        Kind::Note { area, text } => {
-            entry.set("Subtype", "Text");
-            entry.set("Name", "Comment");
+        // 메모지: 노란 종이에 글을 바로 보여 준다. 어느 뷰어에서나 같게 보이도록
+        // 글상자(FreeText)로 저장하고, 모양은 직접 그린다.
+        Kind::Note {
+            area,
+            text,
+            opacity,
+        } => {
+            entry.set("Subtype", "FreeText");
             entry.set("Contents", text_string(text));
-            entry.set("C", reals(&[1., 0.82, 0.25]));
-            let (transform, (w, h)) = space.upright(*area, 0);
-            let mut content = format!("q\n{}", matrix(transform));
-            content.push_str(&format!(
-                "1 0.82 0.25 rg 0.45 0.33 0.05 RG 1 w 0.5 0.5 {} {} re B\n",
-                w - 1.,
-                h - 1.
-            ));
-            for line in 1..4 {
-                let y = h * line as f32 / 4.;
-                content.push_str(&format!("{} {y} m {} {y} l S\n", w * 0.22, w * 0.78));
+            entry.set(
+                "DA",
+                Object::string_literal(format!("/Helv {NOTE_TEXT} Tf 0 g")),
+            );
+            entry.set("C", reals(&[1., 0.93, 0.55]));
+            entry.set("BS", dictionary! { "W" => 0 });
+            let opacity = opacity.clamp(0.2, 1.);
+            resources.set(
+                "ExtGState",
+                dictionary! { "Paper" => dictionary! { "ca" => opacity, "CA" => opacity } },
+            );
+            if fonts.is_none() {
+                *fonts = Some(Fonts::system()?);
             }
-            content + "Q\n"
+            let fonts = fonts.as_ref().ok_or("글꼴이 없습니다")?;
+            let (transform, (w, h)) = space.upright(*area, 0);
+            let fold = NOTE_FOLD.min(w / 3.).min(h / 3.);
+            let mut content = format!("q\n{}", matrix(transform));
+            // 종이 (오른쪽 아래 귀퉁이는 접혀 있다). 투명도는 종이에만 준다.
+            content.push_str(&format!(
+                "q /Paper gs 1 0.93 0.55 rg 0.85 0.72 0.25 RG 0.75 w\n\
+                 0 0 m {w} 0 l {w} {} l {} {h} l 0 {h} l h B\n",
+                h - fold,
+                w - fold
+            ));
+            // 접힌 부분
+            content.push_str(&format!(
+                "0.95 0.8 0.35 rg {} {h} m {w} {} l {} {} l h B\n",
+                w - fold,
+                h - fold,
+                w - fold,
+                h - fold
+            ));
+            content.push_str("Q\n0.15 g\n");
+            for (index, line) in note_lines(fonts, text, w).iter().enumerate() {
+                let baseline = NOTE_INSET + NOTE_TEXT * (index as f32 * LINE + 1.05);
+                if baseline > h - NOTE_INSET / 2. {
+                    break;
+                }
+                fonts.line(&mut content, line, NOTE_TEXT, NOTE_INSET, baseline);
+            }
+            content + "f\nQ\n"
         }
         Kind::Text { area, text, turn } => {
             entry.set("Subtype", "FreeText");

@@ -3,14 +3,14 @@
 use std::sync::Arc;
 
 use gpui::{
-    BorderStyle, Bounds, Context, Entity, Focusable, MouseDownEvent, PathBuilder,
-    PathPromptOptions, Pixels, Point, Subscription, Window, fill, point, prelude::*, px, quad, rgb,
-    rgba, size,
+    App, BorderStyle, Bounds, Context, Entity, Focusable, MouseDownEvent, PathBuilder,
+    PathPromptOptions, Pixels, Point, Subscription, TextAlign, TextRun, Window, fill, font, point,
+    prelude::*, px, quad, rgb, rgba, size,
 };
 
 use super::{
     PdfView,
-    annot::{self, Area, Kind, Mark, NOTE_SIZE},
+    annot::{self, Area, Kind, Mark},
     forms::{FieldKind, OFF, Widget},
     glyphs::Fonts,
 };
@@ -80,7 +80,27 @@ pub enum Draft {
         from: (f32, f32),
         to: (f32, f32),
     },
+    /// 메모지의 오른쪽 아래 귀퉁이를 끌어 크기를 바꾼다.
+    Resize {
+        page: usize,
+        id: u64,
+        from: (f32, f32),
+        to: (f32, f32),
+    },
 }
+
+/// 메모지 종이의 불투명도 (0.2~1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Opacity(pub f32);
+
+impl Default for Opacity {
+    fn default() -> Self {
+        Self(1.)
+    }
+}
+
+/// 고를 수 있는 불투명도. 단추를 누를 때마다 다음 값으로 넘어간다.
+pub const OPACITIES: [f32; 4] = [1., 0.75, 0.5, 0.25];
 
 /// 입력 중인 글이 들어갈 곳.
 enum Target {
@@ -98,6 +118,16 @@ pub struct Editing {
     _events: Subscription,
 }
 
+impl Editing {
+    /// 고치는 중인 메모지. 메모지는 쪽 위에서 바로 글을 쓴다.
+    pub fn note(&self) -> Option<&Mark> {
+        match &self.target {
+            Target::Mark(mark) if matches!(mark.kind, Kind::Note { .. }) => Some(mark),
+            _ => None,
+        }
+    }
+}
+
 /// 고르는 중인 선택 목록.
 pub struct Picking {
     pub source: usize,
@@ -112,6 +142,8 @@ pub struct Annotating {
     pub editing: Option<Editing>,
     pub picking: Option<Picking>,
     pub pen: Pen,
+    /// 새 메모지의 불투명도. 마지막으로 고른 값을 이어 쓴다.
+    pub note_opacity: Opacity,
     /// 이어서 그리는 서명.
     signature: Option<u64>,
     fonts: Option<Fonts>,
@@ -175,7 +207,110 @@ fn translate(kind: &mut Kind, (dx, dy): (f32, f32)) {
     }
 }
 
-/// 가운데를 그대로 두고 크기를 바꾼다. 글과 메모는 바꾸지 않는다.
+/// 메모지를 화면에 그린다. 저장할 때(annot::build)와 같은 모양이다.
+/// `scale`은 포인트 하나의 화면 픽셀 수다.
+fn paint_note(
+    bounds: Bounds<Pixels>,
+    scale: Pixels,
+    text: &str,
+    opacity: f32,
+    fonts: Option<&Fonts>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let alpha = |color: u32| {
+        let mut color = rgb(color);
+        color.a = opacity.clamp(0.2, 1.);
+        color
+    };
+    let fold = (scale * annot::NOTE_FOLD)
+        .min(bounds.size.width / 3.)
+        .min(bounds.size.height / 3.);
+    // 종이 (오른쪽 아래 귀퉁이는 접혀 있다)
+    let corner = bounds.bottom_right();
+    let mut paper = PathBuilder::fill();
+    paper.move_to(bounds.origin);
+    paper.line_to(bounds.top_right());
+    paper.line_to(point(corner.x, corner.y - fold));
+    paper.line_to(point(corner.x - fold, corner.y));
+    paper.line_to(bounds.bottom_left());
+    paper.close();
+    if let Ok(path) = paper.build() {
+        window.paint_path(path, alpha(0xffed8c));
+    }
+    let mut flap = PathBuilder::fill();
+    flap.move_to(point(corner.x, corner.y - fold));
+    flap.line_to(point(corner.x - fold, corner.y));
+    flap.line_to(point(corner.x - fold, corner.y - fold));
+    flap.close();
+    if let Ok(path) = flap.build() {
+        window.paint_path(path, alpha(0xf2cc59));
+    }
+    window.paint_quad(quad(
+        bounds,
+        px(0.),
+        rgba(0x00000000),
+        px(0.75),
+        alpha(0xd9b740),
+        BorderStyle::Solid,
+    ));
+    // 글
+    let Some(fonts) = fonts else {
+        return;
+    };
+    let size = scale * annot::NOTE_TEXT;
+    let height = size * annot::LINE;
+    let inset = scale * annot::NOTE_INSET;
+    let width = bounds.size.width / scale;
+    window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+        for (row, line) in annot::note_lines(fonts, text, width)
+            .into_iter()
+            .enumerate()
+        {
+            if line.is_empty() {
+                continue;
+            }
+            let run = TextRun {
+                len: line.len(),
+                font: font("Malgun Gothic"),
+                color: rgb(0x262626).into(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let shaped = window
+                .text_system()
+                .shape_line(line.into(), size, &[run], None);
+            let origin = bounds.origin + point(inset, inset + height * row as f32);
+            if let Err(error) = shaped.paint(origin, height, TextAlign::Left, None, window, cx) {
+                eprintln!("메모를 그리지 못했습니다: {error}");
+            }
+        }
+    });
+}
+
+/// 메모지에서 끌어 크기를 바꾸는 오른쪽 아래 귀퉁이 (보기 좌표).
+fn note_handle([x, y, w, h]: Area) -> Area {
+    let side = 14_f32.min(w / 2.).min(h / 2.);
+    [x + w - side, y + h - side, side, side]
+}
+
+/// 메모지의 오른쪽 아래 귀퉁이를 `(dx, dy)`만큼 옮긴다. 왼쪽 위는 그대로다.
+fn stretch(kind: &mut Kind, (dx, dy): (f32, f32)) {
+    if let Kind::Note { area, .. } = kind {
+        let (smallest_w, smallest_h) = annot::NOTE_SMALLEST;
+        area[2] = (area[2] + dx).max(smallest_w);
+        area[3] = (area[3] + dy).max(smallest_h);
+    }
+}
+
+#[cfg(test)]
+pub(super) fn stretch_for_test(kind: &mut Kind, delta: (f32, f32)) {
+    stretch(kind, delta);
+}
+
+/// 가운데를 그대로 두고 크기를 바꾼다. 글상자와 형광펜은 바꾸지 않는다.
+/// 메모지는 왼쪽 위를 그대로 두고 키우거나 줄인다.
 fn resize(mark: &Mark, factor: f32) -> Option<Kind> {
     let [x, y, w, h] = mark.area();
     let center = (x + w / 2., y + h / 2.);
@@ -196,6 +331,7 @@ fn resize(mark: &Mark, factor: f32) -> Option<Kind> {
                 *point = scaled(*point);
             }
         }
+        Kind::Note { .. } => stretch(&mut kind, (w * (factor - 1.), h * (factor - 1.))),
         _ => return None,
     }
     Some(kind)
@@ -226,7 +362,7 @@ impl PdfView {
         }
         self.status = match tool {
             Tool::Highlight => Some("칠할 글자를 끌어서 선택하세요 (낱말은 두 번 클릭)".into()),
-            Tool::Note => Some("메모를 붙일 곳을 클릭하세요".into()),
+            Tool::Note => Some("메모지를 붙일 곳을 클릭하세요".into()),
             Tool::Text => Some("글상자를 놓을 곳을 클릭하세요".into()),
             Tool::Sign => Some("쪽 위에 마우스로 서명하세요".into()),
             Tool::Pen => Some("쪽 위에 그리세요. 펜이나 손가락으로도 그릴 수 있습니다".into()),
@@ -252,6 +388,17 @@ impl PdfView {
             return;
         };
         let page = self.pages.list[index];
+        let note_hit = self
+            .pages
+            .marks
+            .iter()
+            .rev()
+            .find(|m| {
+                (m.source, m.page) == (page.source, page.page)
+                    && matches!(m.kind, Kind::Note { .. })
+                    && annot::contains(m.area(), at)
+            })
+            .cloned();
         match self.annotation.tool {
             Tool::Select => {
                 // 나중에 단 주석이 위에 있다.
@@ -273,21 +420,14 @@ impl PdfView {
                     self.use_widget(page.source, widget, window, cx);
                 }
                 if let Some(mark) = hit {
-                    if let Kind::Note { text, .. } = &mark.kind {
-                        self.status = Some(format!("메모: {}", text.replace('\n', " ")).into());
-                    }
-                    if event.click_count == 2
-                        && matches!(mark.kind, Kind::Note { .. } | Kind::Text { .. })
-                    {
-                        self.edit_text(mark, window, cx);
-                    } else {
-                        self.annotation.draft = Some(Draft::Move {
-                            page: index,
-                            id: mark.id,
-                            from: at,
-                            to: at,
-                        });
-                    }
+                    self.grab(mark, index, at, event.click_count, window, cx);
+                }
+            }
+            // 메모 도구로 이미 붙인 메모지를 누르면 새로 붙이지 않고 집어 든다.
+            Tool::Note if note_hit.is_some() => {
+                if let Some(mark) = note_hit {
+                    self.annotation.selected = Some(mark.id);
+                    self.grab(mark, index, at, event.click_count, window, cx);
                 }
             }
             Tool::Highlight => {
@@ -312,8 +452,10 @@ impl PdfView {
             Tool::Note | Tool::Text => {
                 let kind = if self.annotation.tool == Tool::Note {
                     Kind::Note {
-                        area: upright_area(at, (NOTE_SIZE, NOTE_SIZE), page.turn),
+                        // 누른 곳이 메모지의 왼쪽 위다. 높이는 글에 맞춰 늘어난다.
+                        area: [at.0, at.1, annot::NOTE_WIDTH, annot::NOTE_MIN_HEIGHT],
                         text: String::new(),
+                        opacity: self.annotation.note_opacity.0,
                     }
                 } else {
                     // 크기는 입력한 글에 맞춰 정한다.
@@ -342,7 +484,8 @@ impl PdfView {
         let Some(index) = self.annotation.draft.as_ref().map(|d| match d {
             Draft::Highlight { page, .. }
             | Draft::Stroke { page, .. }
-            | Draft::Move { page, .. } => *page,
+            | Draft::Move { page, .. }
+            | Draft::Resize { page, .. } => *page,
         }) else {
             return;
         };
@@ -350,7 +493,9 @@ impl PdfView {
             return;
         };
         match &mut self.annotation.draft {
-            Some(Draft::Highlight { to, .. } | Draft::Move { to, .. }) => *to = at,
+            Some(
+                Draft::Highlight { to, .. } | Draft::Move { to, .. } | Draft::Resize { to, .. },
+            ) => *to = at,
             // 너무 가까운 점은 건너뛴다.
             Some(Draft::Stroke { points, .. })
                 if points
@@ -362,6 +507,43 @@ impl PdfView {
             Some(Draft::Stroke { .. }) | None => {}
         }
         cx.notify();
+    }
+
+    /// 누른 주석을 집어 든다: 두 번 누르면 글을 고치고, 메모지의 오른쪽 아래 귀퉁이를
+    /// 끌면 크기를 바꾸고, 그 밖은 끌어서 옮긴다.
+    fn grab(
+        &mut self,
+        mark: Mark,
+        index: usize,
+        at: (f32, f32),
+        clicks: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let note = matches!(mark.kind, Kind::Note { .. });
+        if note {
+            self.status = Some(
+                "끌어서 옮기고, 오른쪽 아래 귀퉁이를 끌어 크기를 바꿉니다. 두 번 클릭하면 고칩니다"
+                    .into(),
+            );
+        }
+        if clicks == 2 && (note || matches!(mark.kind, Kind::Text { .. })) {
+            self.edit_text(mark, window, cx);
+        } else if note && annot::contains(note_handle(mark.area()), at) {
+            self.annotation.draft = Some(Draft::Resize {
+                page: index,
+                id: mark.id,
+                from: at,
+                to: at,
+            });
+        } else {
+            self.annotation.draft = Some(Draft::Move {
+                page: index,
+                id: mark.id,
+                from: at,
+                to: at,
+            });
+        }
     }
 
     /// 고른 글자를 형광펜으로 칠한다. 줄마다 하나씩 만들어 한 번에 되돌릴 수 있다.
@@ -450,6 +632,50 @@ impl PdfView {
                     self.pages.replace_mark(mark);
                 }
             }
+            Draft::Resize { id, from, to, .. } => {
+                let delta = (to.0 - from.0, to.1 - from.1);
+                if delta.0.hypot(delta.1) > 1.
+                    && let Some(mut mark) = self.pages.marks.iter().find(|m| m.id == id).cloned()
+                {
+                    stretch(&mut mark.kind, delta);
+                    self.pages.replace_mark(mark);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// 선택한 메모지.
+    pub(super) fn selected_note(&self) -> Option<&Mark> {
+        let id = self.annotation.selected?;
+        self.pages
+            .marks
+            .iter()
+            .find(|m| m.id == id && matches!(m.kind, Kind::Note { .. }))
+    }
+
+    /// 선택한 메모지(없으면 새로 붙일 메모지)의 불투명도.
+    pub(super) fn note_opacity(&self) -> f32 {
+        match self.selected_note().map(|m| &m.kind) {
+            Some(Kind::Note { opacity, .. }) => *opacity,
+            _ => self.annotation.note_opacity.0,
+        }
+    }
+
+    /// 불투명도를 다음 단계로 바꾼다. 선택한 메모지가 있으면 그 메모지에도 준다.
+    pub(super) fn next_note_opacity(&mut self, cx: &mut Context<Self>) {
+        let now = self.note_opacity();
+        let index = OPACITIES
+            .iter()
+            .position(|o| (o - now).abs() < 0.01)
+            .map_or(0, |i| (i + 1) % OPACITIES.len());
+        let next = OPACITIES[index];
+        self.annotation.note_opacity = Opacity(next);
+        if let Some(mut mark) = self.selected_note().cloned() {
+            if let Kind::Note { opacity, .. } = &mut mark.kind {
+                *opacity = next;
+            }
+            self.pages.replace_mark(mark);
         }
         cx.notify();
     }
@@ -531,6 +757,18 @@ impl PdfView {
         self.open_input(&text, true, Target::Mark(mark), window, cx);
     }
 
+    /// 고치는 중인 메모지가 내용 영역에서 놓이는 곳.
+    pub(super) fn note_editor(&self) -> Option<Bounds<Pixels>> {
+        let mark = self.annotation.editing.as_ref()?.note()?;
+        let index = self
+            .pages
+            .list
+            .iter()
+            .position(|p| (p.source, p.page) == (mark.source, mark.page))?;
+        let place = *self.places().get(index)?;
+        Some(self.screen_area(index, place, mark.area()))
+    }
+
     fn open_input(
         &mut self,
         text: &str,
@@ -539,7 +777,11 @@ impl PdfView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let input = cx.new(|cx| TextInput::new(text, multiline, cx));
+        let note = matches!(&target, Target::Mark(mark) if matches!(mark.kind, Kind::Note { .. }));
+        let input = cx.new(|cx| {
+            let input = TextInput::new(text, multiline, cx);
+            if note { input.bare() } else { input }
+        });
         let events = cx.subscribe_in(&input, window, |this, _, event, window, cx| {
             match event {
                 InputEvent::Confirm => this.commit_text(cx),
@@ -578,23 +820,32 @@ impl PdfView {
             cx.notify();
             return;
         }
+        // 글의 크기를 재는 데 글꼴이 필요하다.
+        if self.annotation.fonts.is_none() {
+            match Fonts::system() {
+                Ok(fonts) => self.annotation.fonts = Some(fonts),
+                Err(error) => {
+                    self.status = Some(error.into());
+                    cx.notify();
+                    return;
+                }
+            }
+        }
         match &mut mark.kind {
-            Kind::Note { text: old, .. } => *old = text,
+            Kind::Note {
+                area, text: old, ..
+            } => {
+                // 너비는 그대로 두고, 글이 넘치면 높이만 늘린다.
+                if let Some(fonts) = &self.annotation.fonts {
+                    area[3] = area[3].max(annot::note_height(fonts, &text, area[2]));
+                }
+                *old = text;
+            }
             Kind::Text {
                 area,
                 text: old,
                 turn,
             } => {
-                if self.annotation.fonts.is_none() {
-                    match Fonts::system() {
-                        Ok(fonts) => self.annotation.fonts = Some(fonts),
-                        Err(error) => {
-                            self.status = Some(error.into());
-                            cx.notify();
-                            return;
-                        }
-                    }
-                }
                 if let Some(fonts) = &self.annotation.fonts {
                     let origin = upright_origin(*area, *turn);
                     *area = upright_area(origin, annot::text_size(fonts, &text), *turn);
@@ -619,13 +870,16 @@ impl PdfView {
         }
     }
 
-    /// 선택한 그림이나 서명.
+    /// 선택한 그림, 서명, 메모지.
     pub(super) fn resizable(&self) -> Option<&Mark> {
         let id = self.annotation.selected?;
-        self.pages
-            .marks
-            .iter()
-            .find(|m| m.id == id && matches!(m.kind, Kind::Image { .. } | Kind::Ink { .. }))
+        self.pages.marks.iter().find(|m| {
+            m.id == id
+                && matches!(
+                    m.kind,
+                    Kind::Image { .. } | Kind::Ink { .. } | Kind::Note { .. }
+                )
+        })
     }
 
     pub(super) fn resize_mark(&mut self, factor: f32, cx: &mut Context<Self>) {
@@ -738,6 +992,87 @@ impl PdfView {
         )
     }
 
+    /// 끄는 중인 메모지와 끌어 바뀐 모양: (번호, 바뀐 주석).
+    fn dragged_note(&self) -> Option<(u64, Kind)> {
+        let (id, resizing, from, to) = match self.annotation.draft.as_ref()? {
+            Draft::Move { id, from, to, .. } => (*id, false, *from, *to),
+            Draft::Resize { id, from, to, .. } => (*id, true, *from, *to),
+            _ => return None,
+        };
+        let mark = self.pages.marks.iter().find(|m| m.id == id)?;
+        if !matches!(mark.kind, Kind::Note { .. }) {
+            return None;
+        }
+        let delta = (to.0 - from.0, to.1 - from.1);
+        // 누르기만 하고 아직 끌지 않았으면 쪽 그림을 다시 그리지 않는다.
+        if delta == (0., 0.) {
+            return None;
+        }
+        let mut kind = mark.kind.clone();
+        if resizing {
+            stretch(&mut kind, delta);
+        } else {
+            translate(&mut kind, delta);
+        }
+        Some((id, kind))
+    }
+
+    /// 쪽 그림에 아직 들어가지 않은 메모지의 번호. 끄는 중인 메모지는 쪽 그림에서 빼고
+    /// 화면에 바로 그려, 손을 따라 그대로 움직인다.
+    pub(super) fn hidden_note(&self) -> Option<u64> {
+        self.dragged_note().map(|(id, _)| id)
+    }
+
+    /// 쪽 그림이 따라오기 전의 메모지를 화면에 바로 그린다. 끄는 중인 메모지와,
+    /// 새로 붙이거나 고쳐 쪽 그림을 다시 그리는 동안의 메모지다.
+    pub(super) fn paint_live_notes(
+        &self,
+        index: usize,
+        area: Bounds<Pixels>,
+        drawn: &[Mark],
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let page = self.pages.list[index];
+        // 돌린 쪽에서는 메모지도 돌아가 보이므로, 쪽 그림이 따라올 때까지 기다린다.
+        if page.turn != 0 {
+            return;
+        }
+        let dragged = self.dragged_note();
+        for mark in self
+            .pages
+            .marks
+            .iter()
+            .filter(|m| (m.source, m.page) == (page.source, page.page))
+        {
+            let kind = match &dragged {
+                Some((id, kind)) if *id == mark.id => kind,
+                // 쪽 그림에 이미 그대로 들어 있으면 그것을 쓴다.
+                _ if drawn.contains(mark) => continue,
+                _ => &mark.kind,
+            };
+            let Kind::Note {
+                area: note,
+                text,
+                opacity,
+            } = kind
+            else {
+                continue;
+            };
+            let bounds = self.screen_area(index, area, *note);
+            let scale = area.size.width / self.point_size(page).0;
+            paint_note(
+                bounds,
+                scale,
+                text,
+                *opacity,
+                self.annotation.fonts.as_ref(),
+                window,
+                cx,
+            );
+        }
+    }
+
     /// 화면의 쪽 위에 선택 테두리와 그리는 중인 모양을 보여 준다.
     pub(super) fn paint_annotation(&self, index: usize, area: Bounds<Pixels>, window: &mut Window) {
         let page = self.pages.list[index];
@@ -767,32 +1102,74 @@ impl PdfView {
             }
         }
 
-        let moving = match &self.annotation.draft {
-            Some(Draft::Move {
-                page: on,
-                id,
-                from,
-                to,
-            }) if *on == index => Some((*id, (to.0 - from.0, to.1 - from.1))),
+        // 끄는 중인 주석은 놓일 자리를 미리 보여 준다.
+        let dragging = match &self.annotation.draft {
+            Some(
+                draft @ (Draft::Move {
+                    page: on,
+                    id,
+                    from,
+                    to,
+                }
+                | Draft::Resize {
+                    page: on,
+                    id,
+                    from,
+                    to,
+                }),
+            ) if *on == index => Some((
+                *id,
+                matches!(draft, Draft::Resize { .. }),
+                (to.0 - from.0, to.1 - from.1),
+            )),
             _ => None,
         };
-        if let Some(mark) = self.annotation.selected.and_then(|id| {
-            self.pages
-                .marks
-                .iter()
-                .find(|m| m.id == id && (m.source, m.page) == (page.source, page.page))
-        }) {
+        // 끄는 중인 메모지는 테두리 없이 메모지 자체가 따라 움직인다.
+        let live = self.hidden_note().filter(|_| page.turn == 0);
+        if let Some(mark) = self
+            .annotation
+            .selected
+            .filter(|id| live != Some(*id))
+            .and_then(|id| {
+                self.pages
+                    .marks
+                    .iter()
+                    .find(|m| m.id == id && (m.source, m.page) == (page.source, page.page))
+            })
+        {
             let mut kind = mark.kind.clone();
-            if let Some((id, delta)) = moving
+            if let Some((id, resizing, delta)) = dragging
                 && id == mark.id
             {
-                translate(&mut kind, delta);
+                if resizing {
+                    stretch(&mut kind, delta);
+                } else {
+                    translate(&mut kind, delta);
+                }
             }
             let moved = Mark {
                 kind,
                 ..mark.clone()
             };
-            outline(rectangle(moved.area()), window);
+            let bounds = rectangle(moved.area());
+            outline(bounds, window);
+            if matches!(moved.kind, Kind::Note { .. }) {
+                // 크기를 바꾸는 손잡이
+                let handle = rectangle(note_handle(moved.area()));
+                let side = handle.size.width.min(handle.size.height).min(px(12.));
+                let corner = Bounds::new(
+                    bounds.bottom_right() - point(side, side) + point(px(3.), px(3.)),
+                    size(side, side),
+                );
+                window.paint_quad(quad(
+                    corner,
+                    px(2.),
+                    rgb(ui::SURFACE),
+                    px(1.5),
+                    rgb(ui::ACCENT),
+                    BorderStyle::Solid,
+                ));
+            }
         }
         match &self.annotation.draft {
             Some(Draft::Highlight { page: on, from, to }) if *on == index => {

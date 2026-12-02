@@ -503,6 +503,7 @@ mod tests {
                     Kind::Note {
                         area: [90., 120., 18., 18.],
                         text: "메모".into(),
+                        opacity: 1.,
                     },
                 ),
             ];
@@ -515,7 +516,9 @@ mod tests {
                 at(100., 100.)[0] < 60 && at(100., 100.)[2] > 60,
                 "{rotation}"
             );
-            assert!(at(93., 123.)[2] < 120, "{rotation}");
+            // 메모지의 노란 종이
+            let note = at(93., 123.);
+            assert!(note[0] > 230 && note[2] < 170, "{rotation} {note:?}");
             assert_eq!(at(100., 185.), [255, 255, 255], "{rotation}");
             assert!(contains(&result, "/Highlight") && contains(&result, "/Ink"));
         }
@@ -544,6 +547,73 @@ mod tests {
         // 지운 쪽의 주석은 남지 않는다.
         let other = assemble(&[Arc::new(test_pdf(2))], &[page(0, 1, 0)], &marks, &[]).unwrap();
         assert!(!contains(&other, "/FreeText"));
+    }
+
+    #[test]
+    fn sticky_note_wraps_and_shows_its_text_on_the_paper() {
+        let fonts = Fonts::system().unwrap();
+        let text =
+            "띄어쓰기없이아주길게이어지는한글메모도메모지너비에맞춰여러줄로나뉜다\n둘째 문단";
+        let lines = annot::note_lines(&fonts, text, annot::NOTE_WIDTH);
+        assert!(lines.len() >= 4, "{lines:?}");
+        assert_eq!(lines.last().map(String::as_str), Some("둘째 문단"));
+        let width = annot::NOTE_WIDTH;
+        let height = annot::note_height(&fonts, text, width).max(annot::NOTE_MIN_HEIGHT);
+        // 좁은 메모지는 줄이 더 많아 더 높아야 한다.
+        assert!(annot::note_height(&fonts, text, 80.) > annot::note_height(&fonts, text, width));
+
+        let marks = [mark(
+            1,
+            Kind::Note {
+                area: [20., 20., width, height],
+                text: text.into(),
+                opacity: 1.,
+            },
+        )];
+        let result = assemble(&[Arc::new(test_pdf(1))], &[page(0, 0, 0)], &marks, &[]).unwrap();
+        let at = pixels(&result);
+        // 종이는 노랗고, 그 위에 글자(어두운 점)가 있다.
+        let paper = at(20. + width - 30., 20. + height - 3.);
+        assert!(paper[0] > 230 && paper[2] < 170, "{paper:?}");
+        let dark = (0..(width as usize))
+            .flat_map(|x| (0..(height as usize)).map(move |y| (x, y)))
+            .filter(|&(x, y)| at(20. + x as f32, 20. + y as f32)[0] < 128)
+            .count();
+        assert!(dark > 50, "{dark}");
+        assert!(contains(&result, "/FreeText"));
+
+        // 옅은 메모지는 종이 밑의 흰 쪽이 비쳐 더 밝다.
+        let faint = [mark(
+            1,
+            Kind::Note {
+                area: [20., 20., width, height],
+                text: text.into(),
+                opacity: 0.25,
+            },
+        )];
+        let result = assemble(&[Arc::new(test_pdf(1))], &[page(0, 0, 0)], &faint, &[]).unwrap();
+        let paper = pixels(&result)(20. + width - 30., 20. + height - 3.);
+        assert!(paper[2] > 200, "{paper:?}");
+    }
+
+    #[test]
+    fn sticky_note_is_resized_from_its_corner_and_never_vanishes() {
+        let mut kind = Kind::Note {
+            area: [10., 10., 150., 90.],
+            text: String::new(),
+            opacity: 1.,
+        };
+        super::super::annotate::stretch_for_test(&mut kind, (50., 20.));
+        assert!(matches!(
+            kind,
+            Kind::Note {
+                area: [10., 10., 200., 110.],
+                ..
+            }
+        ));
+        super::super::annotate::stretch_for_test(&mut kind, (-500., -500.));
+        let (w, h) = annot::NOTE_SMALLEST;
+        assert!(matches!(kind, Kind::Note { area, .. } if area == [10., 10., w, h]));
     }
 
     #[test]

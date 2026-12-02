@@ -375,11 +375,18 @@ impl PdfView {
     }
 
     fn overlay(&self, (source, page): (usize, usize)) -> Overlay {
+        // 끄는 중인 메모지는 쪽 그림에서 빼고 화면에 바로 그린다 (돌린 쪽은 그대로 둔다).
+        let hidden = self.hidden_note().filter(|_| {
+            self.pages
+                .list
+                .iter()
+                .any(|p| (p.source, p.page) == (source, page) && p.turn == 0)
+        });
         let marks = self
             .pages
             .marks
             .iter()
-            .filter(|m| (m.source, m.page) == (source, page))
+            .filter(|m| (m.source, m.page) == (source, page) && Some(m.id) != hidden)
             .cloned()
             .collect();
         // 같은 필드의 칸이 이 쪽에 있으면 그 값을 반영한다.
@@ -1201,6 +1208,12 @@ impl PdfView {
             {
                 eprintln!("쪽을 그리지 못했습니다: {error}");
             }
+            let drawn = self
+                .rendered
+                .get(&(page.source, page.page))
+                .map(|r| r.overlay.marks.clone())
+                .unwrap_or_default();
+            self.paint_live_notes(index, area, &drawn, window, cx);
             if self.organizing {
                 paint_number(index + 1, area, window, cx);
             }
@@ -1478,6 +1491,17 @@ impl Render for PdfView {
                             this.resize_mark(1.15, cx)
                         ))
                 })
+                // 메모지 종이의 불투명도. 누를 때마다 100 → 75 → 50 → 25%.
+                .when(
+                    self.annotation.tool == Tool::Note || self.selected_note().is_some(),
+                    |bar| {
+                        let label = format!("불투명도 {}%", (self.note_opacity() * 100.).round());
+                        bar.child(ui::separator()).child(
+                            ui::button("note-opacity", label)
+                                .on_click(cx.listener(|this, _, _, cx| this.next_note_opacity(cx))),
+                        )
+                    },
+                )
                 .when(self.annotation.selected.is_some(), |bar| {
                     bar.child(tool!(
                         "delete-mark",
@@ -1653,32 +1677,65 @@ impl Render for PdfView {
             Redo => |this, _w, cx| this.history(true, cx);
         );
 
-        // 주석의 글을 입력하는 줄.
-        let editing = self.annotation.editing.as_ref().map(|editing| {
-            div()
-                .flex()
-                .flex_none()
-                .items_start()
-                .gap_2()
-                .px_3()
-                .py_2()
-                .bg(rgb(ui::SURFACE))
-                .border_b_1()
-                .border_color(rgb(ui::LINE))
-                .text_sm()
-                .child(editing.input.clone())
-                .child(ui::caption("Shift+Enter 줄바꿈"))
-                .child(
-                    ui::button("text-cancel", "취소").on_click(cx.listener(|this, _, _, cx| {
-                        this.annotation.editing = None;
-                        cx.notify();
-                    })),
-                )
-                .child(
-                    ui::button("text-confirm", "확인")
-                        .on_click(cx.listener(|this, _, _, cx| this.commit_text(cx))),
-                )
-        });
+        // 메모지는 쪽 위의 그 자리에서 바로 쓴다.
+        let note_editor = self
+            .note_editor()
+            .zip(self.annotation.editing.as_ref())
+            .map(|(place, editing)| {
+                div()
+                    .absolute()
+                    .left(place.origin.x)
+                    .top(place.origin.y)
+                    .w(place.size.width)
+                    .min_h(place.size.height)
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_2()
+                    .rounded_sm()
+                    .bg(rgb(0xffed8c))
+                    .border_1()
+                    .border_color(rgb(0xd9b740))
+                    .shadow_md()
+                    .text_sm()
+                    .text_color(rgb(0x262626))
+                    // 메모지 안을 눌러도 쪽 위의 클릭(붙이기)으로 넘어가지 않게 한다.
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(editing.input.clone())
+                    .child(ui::caption("Enter 붙이기 · Shift+Enter 줄바꿈 · Esc 취소"))
+            });
+
+        // 주석의 글을 입력하는 줄. 메모지는 위에서 따로 쓴다.
+        let editing = self
+            .annotation
+            .editing
+            .as_ref()
+            .filter(|editing| editing.note().is_none())
+            .map(|editing| {
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_start()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .bg(rgb(ui::SURFACE))
+                    .border_b_1()
+                    .border_color(rgb(ui::LINE))
+                    .text_sm()
+                    .child(editing.input.clone())
+                    .child(ui::caption("Shift+Enter 줄바꿈"))
+                    .child(ui::button("text-cancel", "취소").on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.annotation.editing = None;
+                            cx.notify();
+                        },
+                    )))
+                    .child(
+                        ui::button("text-confirm", "확인")
+                            .on_click(cx.listener(|this, _, _, cx| this.commit_text(cx))),
+                    )
+            });
 
         let picking = self.annotation.picking.as_ref().and_then(|picking| {
             let FieldKind::Choice { options } = &picking.widget.kind else {
@@ -1744,6 +1801,7 @@ impl Render for PdfView {
                             .w_full()
                             .min_w(px(width))
                             .h(px(height))
+                            .relative()
                             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
                             .when_some(
                                 self.reading
@@ -1762,7 +1820,8 @@ impl Render for PdfView {
                                     },
                                 )
                                 .size_full(),
-                            ),
+                            )
+                            .children(note_editor),
                     ),
             )
             .on_mouse_move(cx.listener(Self::mouse_move))

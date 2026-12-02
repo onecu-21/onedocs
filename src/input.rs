@@ -76,6 +76,8 @@ pub struct TextInput {
     /// 마지막으로 그린 줄들: (문서에서의 시작 위치, 글자).
     lines: Vec<(usize, ShapedLine)>,
     origin: Point<Pixels>,
+    /// 테두리와 바탕 없이 그린다 (메모지처럼 놓인 곳의 모양을 그대로 쓴다).
+    bare: bool,
 }
 
 impl EventEmitter<InputEvent> for TextInput {}
@@ -90,7 +92,13 @@ impl TextInput {
             focus_handle: cx.focus_handle(),
             lines: Vec::new(),
             origin: Point::default(),
+            bare: false,
         }
+    }
+
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
+        self
     }
 
     pub fn text(&self) -> String {
@@ -356,12 +364,14 @@ impl Render for TextInput {
             .flex_1()
             .min_w_0()
             .overflow_hidden()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(ui::LINE))
-            .bg(rgb(ui::SURFACE))
+            .when(!self.bare, |root| {
+                root.px_2()
+                    .py_1()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(ui::LINE))
+                    .bg(rgb(ui::SURFACE))
+            })
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down));
         let root = actions!(root,
             Backspace => |this, window, cx| this.erase(false, window, cx);
